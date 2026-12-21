@@ -85,15 +85,23 @@ type Entries = AsyncIterable<[string, FileSystemHandle]>
 const entries = (dir: FileSystemDirectoryHandle) =>
 	(dir as unknown as { entries(): Entries }).entries()
 
+interface DbFile {
+	path: string
+	name: string
+	size: number
+	/** SHA-256 of the whole file, when asked for. */
+	hash?: string
+}
+
 /** Every file under a project's db/ directory: its size and, for the storage layer's files, the
  * database path recorded in the file's first bytes. Readable only while no worker holds the
  * files open. */
-async function dbFiles(projectId: string): Promise<{ path: string; name: string; size: number }[]> {
+async function dbFiles(projectId: string, hash = false): Promise<DbFile[]> {
 	const project = await projectDir(projectId)
 	if (!project) return []
 	const db = await project.getDirectoryHandle('db').catch(() => null)
 	if (!db) return []
-	const found: { path: string; name: string; size: number }[] = []
+	const found: DbFile[] = []
 	async function walk(dir: FileSystemDirectoryHandle, prefix: string) {
 		for await (const [name, handle] of entries(dir)) {
 			if (handle.kind === 'directory') {
@@ -103,15 +111,22 @@ async function dbFiles(projectId: string): Promise<{ path: string; name: string;
 			const file = await (handle as FileSystemFileHandle).getFile()
 			const head = new Uint8Array(await file.slice(0, 512).arrayBuffer())
 			const end = head.indexOf(0)
-			found.push({
+			const entry: DbFile = {
 				path: `${prefix}${name}`,
 				name: new TextDecoder().decode(head.subarray(0, end < 0 ? head.length : end)),
 				size: file.size,
-			})
+			}
+			if (hash) {
+				const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
+				entry.hash = [...new Uint8Array(digest)]
+					.map((b) => b.toString(16).padStart(2, '0'))
+					.join('')
+			}
+			found.push(entry)
 		}
 	}
 	await walk(db, '')
-	return found
+	return found.sort((a, b) => a.path.localeCompare(b.path))
 }
 
 async function readProjectFile(projectId: string, name: string): Promise<string | null> {

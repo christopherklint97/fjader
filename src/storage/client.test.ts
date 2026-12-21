@@ -19,6 +19,8 @@ import { storedText, Typist } from './worker/testing/typist'
 class FakeWorker implements WorkerLike {
 	private listeners = new Map<string, Set<(e: Event) => void>>()
 	private dead = false
+	/** A hung worker receives messages but never acts on them. */
+	hung = false
 	private releases: (() => void)[] = []
 	private inner
 
@@ -48,7 +50,7 @@ class FakeWorker implements WorkerLike {
 		if (this.dead) return
 		const copy = structuredClone(message)
 		queueMicrotask(() => {
-			if (!this.dead) this.inner.receive(copy)
+			if (!this.dead && !this.hung) this.inner.receive(copy)
 		})
 	}
 
@@ -278,6 +280,30 @@ describe('restart (18)', () => {
 		expect((await rejection(dying.restart())).code).toBe('unavailable')
 		expect(seen.map((e) => e.type)).toEqual(['stopped'])
 		await dying.close()
+	})
+
+	test('a worker that stops answering is restarted; its pending request rejects with io', async () => {
+		const workers: FakeWorker[] = []
+		const watched = createStorageClient({
+			createWorker: () => {
+				const w = new FakeWorker(env, faults)
+				workers.push(w)
+				return w
+			},
+			available: () => true,
+			requestTimeoutMs: 80,
+		})
+		const seen: StorageEvent[] = []
+		watched.on((e) => seen.push(e))
+		await watched.open({ projectId: 'p3', create: { title: 'T', lang: 'en' } })
+		;(workers[0] as FakeWorker).hung = true
+		const pending = watched.loadTree()
+		expect((await rejection(pending)).code).toBe('io')
+		await Bun.sleep(20)
+		expect(seen.map((e) => e.type)).toContain('restarted')
+		expect(workers.length).toBe(2)
+		expect((await watched.loadTree()).length).toBe(1)
+		await watched.close()
 	})
 
 	test('too many restarts stop storage', async () => {

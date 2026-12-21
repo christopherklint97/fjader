@@ -64,7 +64,10 @@ async function pool(projectId: ProjectId): Promise<SAHPoolUtil> {
 	throw lastError
 }
 
-function raw(db: Database, exportFile: () => Uint8Array): RawDb {
+/** sqlite3_get_autocommit, which the package binds but does not declare. */
+type Autocommit = { sqlite3_get_autocommit(db: unknown): number }
+
+function raw(sqlite3: Sqlite3Static, db: Database, exportFile: () => Uint8Array): RawDb {
 	const statements = new Map<string, PreparedStatement>()
 	const prepared = (sql: string) => {
 		let statement = statements.get(sql)
@@ -95,6 +98,9 @@ function raw(db: Database, exportFile: () => Uint8Array): RawDb {
 			step(sql, params, rows)
 			return rows
 		},
+		inTransaction() {
+			return (sqlite3.capi as unknown as Autocommit).sqlite3_get_autocommit(db.pointer) === 0
+		},
 		exportFile,
 		close() {
 			for (const statement of statements.values()) statement.finalize()
@@ -121,7 +127,7 @@ export async function databaseExists(projectId: ProjectId): Promise<boolean> {
 export async function openDatabase(projectId: ProjectId): Promise<Db> {
 	const util = await pool(projectId)
 	const db = new util.OpfsSAHPoolDb(DB_NAME)
-	return toDb(raw(db, () => util.exportFile(DB_NAME)))
+	return toDb(raw(await sqlite(), db, () => util.exportFile(DB_NAME)))
 }
 
 /** Stores bytes as the project's database file. */
@@ -171,7 +177,7 @@ export async function openInMemory(bytes: Uint8Array): Promise<Db> {
 		flags,
 	)
 	db.checkRc(rc)
-	return toDb(raw(db, () => sqlite3.capi.sqlite3_js_db_export(db)))
+	return toDb(raw(sqlite3, db, () => sqlite3.capi.sqlite3_js_db_export(db)))
 }
 
 export async function sqliteVersion(): Promise<string> {

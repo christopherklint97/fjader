@@ -27,11 +27,13 @@ async function importFixture(page: Page): Promise<void> {
 	}, FIXTURE.projectId)
 }
 
-test('storage: worker start to tree loaded, cold', async ({ page, context }) => {
+test('storage: worker start to tree loaded, cold', async ({ page, profile }) => {
 	await importFixture(page)
 	const runs: number[] = []
 	for (let i = 0; i < RUNS; i++) {
-		const fresh = await context.newPage()
+		// A new browser on the same profile: the project is stored, nothing is loaded.
+		const context = await profile.relaunch()
+		const fresh = context.pages()[0] ?? (await context.newPage())
 		await openHarness(fresh)
 		runs.push(
 			await fresh.evaluate(async (id) => {
@@ -45,9 +47,8 @@ test('storage: worker start to tree loaded, cold', async ({ page, context }) => 
 				return ms
 			}, FIXTURE.projectId),
 		)
-		await fresh.close()
 	}
-	report('storage-worker-to-tree', median(runs), budgets.openProject.workerToTree.phone)
+	report('storage-worker-to-tree', Math.max(...runs), budgets.openProject.workerToTree.phone)
 })
 
 test('storage: scene loads and stored size', async ({ page }) => {

@@ -1,7 +1,7 @@
 // Main-thread functions on the list of projects that need no worker (architecture.md section
 // 6.1): they read each project's info.json and never open a database.
 import type { ProjectId, ProjectInfo } from '../model/types'
-import { StorageRequestError } from './client'
+import { clientLockName, StorageRequestError } from './client'
 
 const LOCK_PREFIX = 'fjader:project:'
 
@@ -82,14 +82,17 @@ export async function deleteProject(id: ProjectId): Promise<void> {
 			}
 		}
 	}
-	const done = await navigator.locks.request(
-		`${LOCK_PREFIX}${id}`,
-		{ mode: 'exclusive', ifAvailable: true },
-		async (lock) => {
-			if (!lock) return false
+	// Both locks: the client lock covers the moment a restart hands the project's lock from one
+	// worker to the next.
+	const ifFree = (name: string, fn: () => Promise<boolean>) =>
+		navigator.locks.request(name, { mode: 'exclusive', ifAvailable: true }, (lock) =>
+			lock ? fn() : false,
+		)
+	const done = await ifFree(clientLockName(id), () =>
+		ifFree(`${LOCK_PREFIX}${id}`, async () => {
 			await remove()
 			return true
-		},
+		}),
 	)
 	if (!done) {
 		throw new StorageRequestError({ code: 'io', message: 'the project is open in another tab' })

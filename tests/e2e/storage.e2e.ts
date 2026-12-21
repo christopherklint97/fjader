@@ -1,5 +1,5 @@
 // The storage worker in a real browser, through the harness page (docs/specs/03-storage-worker.md,
-// criteria 1, 9, 12 to 16, 18 and 19). The kill test (criterion 8) is in storage-kill.e2e.ts.
+// criteria 1, 9, 10, 12 to 16, 18 and 19). The kill test (criterion 8) is in storage-kill.e2e.ts.
 import type { Page } from '@playwright/test'
 import { expect, test } from '../persistent-context'
 
@@ -166,6 +166,36 @@ test('9: a second tab waits for the lock; two projects open at once', async ({ p
 	expect(both).toEqual([false, false])
 })
 
+test('10: a newer schema is rejected and its files are left as they were', async ({ page }) => {
+	const result = await page.evaluate(async () => {
+		const h = window.harness
+		const s = await h.session('nv', { create: 'Newer' })
+		await s.durable(s.type(5))
+		await s.sql('PRAGMA user_version = 99')
+		await s.client.close()
+		// The files are readable once the closed worker has let go of them.
+		const read = async () => {
+			for (let i = 0; i < 50; i++) {
+				const files = await h.dbFiles('nv', true).catch(() => [])
+				if (files.length > 0) return files
+				await new Promise((r) => setTimeout(r, 100))
+			}
+			return []
+		}
+		const before = await read()
+		const c = h.harnessClient()
+		const code = await c.client.open({ projectId: 'nv' }).then(
+			() => 'opened',
+			(e) => (e as { code: string }).code,
+		)
+		const after = await read()
+		return { code, files: before.length, before, after }
+	})
+	expect(result.code).toBe('newer-schema')
+	expect(result.files).toBeGreaterThan(0)
+	expect(result.after).toEqual(result.before)
+})
+
 test('12: the imported fixture fits in 30 MB with a WAL under 2 MB', async ({ page }) => {
 	test.setTimeout(120_000)
 	const result = await page.evaluate(async () => {
@@ -273,10 +303,13 @@ test.describe('18: restart', () => {
 				})
 			})
 			for (let i = 0; i < 20; i++) send()
+			// Every update durable, counted before a flush compacts the log: each seq once.
+			await s.durable(60)
+			const rows = (await s.sql(
+				'SELECT count(*), min(seq), max(seq) FROM doc_update WHERE scene_id = ?',
+				[s.sceneId],
+			)) as [[number, number, number]]
 			await s.client.flush()
-			const rows = (await s.sql('SELECT count(*) FROM doc_update WHERE scene_id = ?', [
-				s.sceneId,
-			])) as [[number]]
 			const [doc] = await s.client.openDocs([s.sceneId])
 			const text = doc ? h.storedText(doc) : null
 			await s.client.close()
@@ -288,7 +321,7 @@ test.describe('18: restart', () => {
 				held: held.size,
 				lastSeq: doc?.lastSeq,
 				textOk: text === s.typist.text(),
-				rows: rows[0]?.[0],
+				rows: rows[0],
 				spawned: s.spawned(),
 			}
 		})
@@ -300,8 +333,46 @@ test.describe('18: restart', () => {
 			lastSeq: 60,
 			textOk: true,
 			spawned: 3,
+			rows: [60, 1, 60],
 		})
-		expect(result.rows).toBeLessThanOrEqual(60)
+	})
+
+	test('a tab waiting for the project does not get it while this tab restarts', async ({
+		page,
+		context,
+	}) => {
+		await page.evaluate(async () => {
+			const s = await window.harness.session('shared', { create: 'Shared' })
+			await s.durable(s.type(10))
+		})
+		const second = await context.newPage()
+		await openHarness(second)
+		await second.evaluate(() => {
+			const c = window.harness.harnessClient()
+			const w = window as unknown as { opened: boolean; waiting: () => boolean }
+			w.opened = false
+			w.waiting = () => c.events.some((e) => e.type === 'lock-waiting')
+			c.client.open({ projectId: 'shared' }).then(() => {
+				w.opened = true
+			})
+		})
+		await second.waitForFunction(() => (window as unknown as { waiting: () => boolean }).waiting())
+		const first = await page.evaluate(async () => {
+			const s = window.harness.s
+			if (!s) throw new Error('no session')
+			await s.client.restart()
+			await s.durable(s.type(10))
+			return {
+				lockWaiting: s.events.some((e) => e.type === 'lock-waiting'),
+				restarted: s.events.filter((e) => e.type === 'restarted').length,
+			}
+		})
+		expect(first).toEqual({ lockWaiting: false, restarted: 1 })
+		expect(await second.evaluate(() => (window as unknown as { opened: boolean }).opened)).toBe(
+			false,
+		)
+		await page.evaluate(() => window.harness.s?.client.close())
+		await second.waitForFunction(() => (window as unknown as { opened: boolean }).opened)
 	})
 
 	test('three failed commits restart the worker; three more stop it', async ({ page }) => {

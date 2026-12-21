@@ -39,6 +39,9 @@ export interface ClientOptions {
 	createWorker?: () => WorkerLike
 	/** Whether OPFS exists on this page. Default: navigator.storage.getDirectory is a function. */
 	available?: () => boolean
+	/** A request that has had no answer, and a worker that has sent nothing, for this long means
+	 * the worker hangs: it is restarted like one that died. Default 60 s. */
+	requestTimeoutMs?: number
 }
 
 /** After this many failed attempts in a row the client restarts the worker (section 6.4). */
@@ -46,6 +49,18 @@ const FAILED_ATTEMPTS = 3
 /** At most this many automatic restarts within RESTART_WINDOW_MS; one more stops storage. */
 const MAX_RESTARTS = 3
 const RESTART_WINDOW_MS = 10 * 60 * 1000
+const REQUEST_TIMEOUT_MS = 60_000
+
+/** The main-thread lock a client holds while it has a project open, across restarts of its
+ * worker. Another tab takes it before starting a worker, so that it never takes the project's
+ * lock in the moment a restart hands it from the old worker to the new one. */
+export function clientLockName(projectId: ProjectId): string {
+	return `fjader:client:${projectId}`
+}
+
+function lockManager(): LockManager | undefined {
+	return typeof navigator === 'undefined' ? undefined : navigator.locks
+}
 
 /** Starts the storage worker as a module worker. */
 export function startStorageWorker(): WorkerLike {
@@ -74,6 +89,7 @@ function transferable(bytes: unknown): Transferable[] {
 interface Pending {
 	resolve(value: unknown): void
 	reject(error: StorageRequestError): void
+	sentAt: number
 }
 
 class Client implements StorageClient {
@@ -89,10 +105,16 @@ class Client implements StorageClient {
 	/** The current worker was started by a restart and has not stored anything yet. */
 	private unproven = false
 	private restarts: number[] = []
+	private opening = false
+	private releaseClientLock: (() => void) | null = null
+	/** When the current worker last sent anything. */
+	private lastHeard = 0
+	private watchdog: ReturnType<typeof setTimeout> | null = null
 
 	constructor(
 		private readonly spawnWorker: () => WorkerLike,
 		private readonly available: () => boolean,
+		private readonly requestTimeoutMs: number,
 	) {}
 
 	// ---------------------------------------------------------------- worker
@@ -110,7 +132,55 @@ class Client implements StorageClient {
 			worker.removeEventListener('messageerror', onDeath)
 		}
 		this.worker = worker
+		this.lastHeard = Date.now()
 		return worker
+	}
+
+	/** Takes the client lock of the project, reporting lock-waiting while another tab has it. */
+	private async takeClientLock(projectId: ProjectId): Promise<void> {
+		const locks = lockManager()
+		if (!locks) return
+		let release = () => {}
+		const held = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		await new Promise<void>((granted, failed) => {
+			const hold = () => {
+				granted()
+				return held
+			}
+			locks
+				.request(clientLockName(projectId), { ifAvailable: true }, (lock) => {
+					if (lock) return hold()
+					this.emit({ type: 'lock-waiting' })
+					locks.request(clientLockName(projectId), hold).catch(failed)
+					return null
+				})
+				.catch(failed)
+		})
+		this.releaseClientLock = release
+	}
+
+	private letGoOfClientLock(): void {
+		this.releaseClientLock?.()
+		this.releaseClientLock = null
+	}
+
+	/** Restarts a worker that has answered nothing for requestTimeoutMs while a request waits. */
+	private watch(): void {
+		if (this.watchdog !== null) return
+		this.watchdog = setTimeout(() => {
+			this.watchdog = null
+			if (this.pending.size === 0 || !this.worker) return
+			const oldest = Math.min(...[...this.pending.values()].map((p) => p.sentAt))
+			if (Date.now() - Math.max(oldest, this.lastHeard) < this.requestTimeoutMs) {
+				this.watch()
+				return
+			}
+			const error = storageError('io', 'the storage worker stopped answering')
+			if (this.projectId === null || this.restarting) this.dispose(error)
+			else this.recover(error, false)
+		}, this.requestTimeoutMs / 4)
 	}
 
 	/** Terminates the worker and rejects every pending request. */
@@ -119,6 +189,8 @@ class Client implements StorageClient {
 		this.detach = null
 		this.worker?.terminate()
 		this.worker = null
+		if (this.watchdog !== null) clearTimeout(this.watchdog)
+		this.watchdog = null
 		const pending = [...this.pending.values()]
 		this.pending.clear()
 		for (const p of pending) p.reject(error)
@@ -132,7 +204,8 @@ class Client implements StorageClient {
 	) {
 		const id = this.nextId++
 		return new Promise<T>((resolve, reject) => {
-			this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject })
+			this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, sentAt: Date.now() })
+			this.watch()
 			try {
 				worker.postMessage({ kind: 'request', id, method, args }, transfer)
 			} catch (error) {
@@ -173,6 +246,7 @@ class Client implements StorageClient {
 
 	private onMessage(worker: WorkerLike, message: FromWorker): void {
 		if (worker !== this.worker) return
+		this.lastHeard = Date.now()
 		if (message.kind === 'response') {
 			const pending = this.pending.get(message.id)
 			if (!pending) return
@@ -234,27 +308,38 @@ class Client implements StorageClient {
 		return () => this.listeners.delete(listener)
 	}
 
+	/** `importFrom` is transferred to the worker when it fills its own buffer: the caller's
+	 * buffer is detached afterwards. Pass a copy to keep it. */
 	async open(p: Parameters<StorageClient['open']>[0]): Promise<ProjectMeta> {
-		if (this.worker || this.projectId !== null) {
+		if (this.opening || this.worker || this.projectId !== null) {
 			throw storageError('invalid', 'a project is already open; close it first')
 		}
 		if (!this.available()) throw storageError('unavailable', 'this browser offers no OPFS')
-		let worker: WorkerLike
+		this.opening = true
 		try {
-			worker = this.spawn()
+			await this.takeClientLock(p.projectId)
+			let worker: WorkerLike
+			try {
+				worker = this.spawn()
+			} catch (error) {
+				throw storageError('unavailable', `the storage worker failed to start: ${String(error)}`)
+			}
+			this.stoppedWith = null
+			this.unproven = false
+			this.restarts = []
+			try {
+				const meta = await this.post<ProjectMeta>(worker, 'open', [p], transferable(p.importFrom))
+				this.projectId = p.projectId
+				return meta
+			} catch (error) {
+				if (this.worker === worker) this.dispose(storageError('io', 'open failed'))
+				throw error
+			}
 		} catch (error) {
-			throw storageError('unavailable', `the storage worker failed to start: ${String(error)}`)
-		}
-		this.stoppedWith = null
-		this.unproven = false
-		this.restarts = []
-		try {
-			const meta = await this.post<ProjectMeta>(worker, 'open', [p], transferable(p.importFrom))
-			this.projectId = p.projectId
-			return meta
-		} catch (error) {
-			if (this.worker === worker) this.dispose(storageError('io', 'open failed'))
+			this.letGoOfClientLock()
 			throw error
+		} finally {
+			this.opening = false
 		}
 	}
 
@@ -267,9 +352,11 @@ class Client implements StorageClient {
 		const run = async () => {
 			this.dispose(storageError('io', 'the storage worker was restarted'))
 			// Terminating the old worker releases its lock; wait for that, so that the new worker
-			// takes the lock without reporting lock-waiting.
-			const locks = typeof navigator === 'undefined' ? undefined : navigator.locks
-			await locks?.request(`fjader:project:${projectId}`, async () => {}).catch(() => {})
+			// takes the lock without reporting lock-waiting. Another tab waits for the client
+			// lock, which this client keeps, so the project's lock cannot go to that tab.
+			await lockManager()
+				?.request(`fjader:project:${projectId}`, async () => {})
+				.catch(() => {})
 			const worker = this.spawn()
 			this.unproven = true
 			let meta: ProjectMeta
@@ -303,6 +390,7 @@ class Client implements StorageClient {
 		} finally {
 			if (this.worker === worker) this.dispose(storageError('io', 'the project was closed'))
 			this.stoppedWith = null
+			this.letGoOfClientLock()
 		}
 	}
 
@@ -408,5 +496,6 @@ export function createStorageClient(options: ClientOptions = {}): StorageClient 
 	return new Client(
 		options.createWorker ?? startStorageWorker,
 		options.available ?? defaultAvailable,
+		options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS,
 	)
 }

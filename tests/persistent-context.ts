@@ -4,12 +4,18 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { test as base } from '@playwright/test'
+import { type BrowserContext, test as base } from '@playwright/test'
 
 export { expect } from '@playwright/test'
 
-export const test = base.extend({
-	context: async (
+export interface Profile {
+	/** Closes the browser and starts it again on the same profile, as after a cold start: the
+	 * stored data stays, nothing is loaded. Earlier pages are gone; use the new context's. */
+	relaunch(): Promise<BrowserContext>
+}
+
+export const test = base.extend<{ profile: Profile & { context: () => BrowserContext } }>({
+	profile: async (
 		{
 			playwright,
 			browserName,
@@ -23,20 +29,29 @@ export const test = base.extend({
 		use,
 	) => {
 		const dir = mkdtempSync(path.join(tmpdir(), 'fjader-profile-'))
-		const context = await playwright[browserName].launchPersistentContext(dir, {
-			baseURL,
-			viewport,
-			deviceScaleFactor,
-			isMobile,
-			hasTouch,
-			userAgent,
-		})
+		let current = null as BrowserContext | null
+		const launch = async () => {
+			await current?.close().catch(() => {})
+			current = await playwright[browserName].launchPersistentContext(dir, {
+				baseURL,
+				viewport,
+				deviceScaleFactor,
+				isMobile,
+				hasTouch,
+				userAgent,
+			})
+			return current
+		}
+		const first = await launch()
 		try {
-			await use(context)
+			await use({ relaunch: launch, context: () => current ?? first })
 		} finally {
-			await context.close().catch(() => {})
+			await current?.close().catch(() => {})
 			rmSync(dir, { recursive: true, force: true })
 		}
+	},
+	context: async ({ profile }, use) => {
+		await use(profile.context())
 	},
 	page: async ({ context }, use) => {
 		await use(context.pages()[0] ?? (await context.newPage()))
