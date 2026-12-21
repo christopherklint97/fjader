@@ -195,8 +195,9 @@ class Client implements StorageClient {
 
 	private onDeath(worker: WorkerLike): void {
 		if (worker !== this.worker) return
-		if (this.projectId === null) {
-			// Died while opening: the worker could not start.
+		if (this.projectId === null || this.restarting) {
+			// Died while opening, or while a restart opens it: the worker could not start. The
+			// rejected open stops storage when a restart is opening it.
 			this.dispose(storageError('unavailable', 'the storage worker failed to start'))
 			return
 		}

@@ -261,6 +261,25 @@ describe('restart (18)', () => {
 		expect(events.some((e) => e.type === 'stopped')).toBe(false)
 	})
 
+	test('a worker that dies while a restart opens it stops storage instead of hanging', async () => {
+		let dieOnSpawn = false
+		const dying = createStorageClient({
+			createWorker: () => {
+				const w = new FakeWorker(env, faults)
+				if (dieOnSpawn) queueMicrotask(() => w.crash())
+				return w
+			},
+			available: () => true,
+		})
+		const seen: StorageEvent[] = []
+		dying.on((e) => seen.push(e))
+		await dying.open({ projectId: 'p2', create: { title: 'T', lang: 'en' } })
+		dieOnSpawn = true
+		expect((await rejection(dying.restart())).code).toBe('unavailable')
+		expect(seen.map((e) => e.type)).toEqual(['stopped'])
+		await dying.close()
+	})
+
 	test('too many restarts stop storage', async () => {
 		await openScene()
 		await client.restart()

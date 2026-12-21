@@ -24,11 +24,6 @@ function harnessClient() {
 		createWorker: () => {
 			worker = startStorageWorker() as WorkerLike & Worker
 			spawned++
-			const n = spawned
-			console.log(`[harness] worker ${n} started`)
-			worker.addEventListener('error', (e) => {
-				console.log(`[harness] worker ${n} error: ${(e as ErrorEvent).message ?? e.type}`)
-			})
 			return worker
 		},
 	})
@@ -60,12 +55,13 @@ function harnessClient() {
 		sql: <T = unknown[][]>(sql: string, params: unknown[] = []) => debug<T>('sql', sql, params),
 		/** How many workers this client has started. */
 		spawned: () => spawned,
-		/** Ends the worker as a crash would: terminated, then an error event. */
+		/** Ends the worker as a crash would: an error event, and the worker gone. WebKit delivers
+		 * no events to a terminated Worker object, so the event goes first. */
 		crash() {
 			const target = worker
 			if (!target) return
-			target.terminate()
 			target.dispatchEvent(new Event('error'))
+			target.terminate()
 		},
 		/** Ends the worker without telling the client: its handles and lock are let go. */
 		terminate() {
