@@ -315,6 +315,20 @@ test.describe('without a service worker', () => {
 		await expect.poll(loads).toBe(3)
 	})
 
+	/** Imports a chunk that does not exist from a module script, as the app's lazy code does. The
+	 * rejection is not handled, and its message is kept in sessionStorage for the report. */
+	const failChunk = (page: Page) =>
+		page.evaluate(() => {
+			addEventListener('unhandledrejection', (event) => {
+				sessionStorage.setItem('rejection', String(event.reason?.message ?? event.reason))
+			})
+			const url = new URL(`./assets/missing-chunk-${Date.now()}.js`, location.href).href
+			const script = document.createElement('script')
+			script.type = 'module'
+			script.textContent = `import(${JSON.stringify(url)})`
+			document.head.append(script)
+		})
+
 	test('10. a lazy chunk that fails to load reloads once, through the app, which saves first', async ({
 		page,
 		server,
@@ -333,16 +347,19 @@ test.describe('without a service worker', () => {
 				await new Promise((resolve) => setTimeout(resolve, 200))
 				sessionStorage.setItem('saved', 'yes')
 			})
-			const chunk = `./assets/missing-chunk-${Date.now()}.js`
-			void import(/* @vite-ignore */ chunk)
 		})
-		await expect.poll(loads).toBe(2)
+		await failChunk(page)
+		try {
+			await expect.poll(loads).toBe(2)
+		} catch (error) {
+			const rejection = await page.evaluate(() => sessionStorage.getItem('rejection'))
+			throw new Error(`no reload; the rejection was: ${rejection}\n${error}`)
+		}
+		await page.waitForLoadState('load')
 		await expect(page.getByRole('heading', { level: 2, name: 'Library' })).toBeVisible()
 		expect(await page.evaluate(() => sessionStorage.getItem('saved'))).toBe('yes')
 		// A second failure within 30 seconds does not reload.
-		await page.evaluate(() => {
-			void import(/* @vite-ignore */ `./assets/missing-chunk-${Date.now()}.js`)
-		})
+		await failChunk(page)
 		await page.waitForTimeout(2000)
 		expect(await loads()).toBe(2)
 	})
