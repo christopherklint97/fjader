@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Fake docker. $S/tags/<ref> holds an image id; $S/remote/<ref> a published image's id;
+# $S/pending/<ref> an image CI publishes after $S/publish-after registry lookups; $S/container the
+# running container's image id; $S/label/<id> an image's build-id label.
+S=$STUB_STATE
+key() { printf '%s' "$1" | tr '/:' '__'; }
+id_of() { # ref or id
+	if [ -f "$S/tags/$(key "$1")" ]; then cat "$S/tags/$(key "$1")"; elif [ -f "$S/label/$1" ]; then echo "$1"; else return 1; fi
+}
+echo "docker $*" >>"$S/log"
+case "$1" in
+buildx)
+	n=$(cat "$S/inspect-count" 2>/dev/null || echo 0); echo $((n + 1)) >"$S/inspect-count"
+	if [ -f "$S/publish-after" ] && [ "$n" -ge "$(cat "$S/publish-after")" ]; then
+		for f in "$S"/pending/*; do [ -f "$f" ] && mv "$f" "$S/remote/"; done
+	fi
+	[ -f "$S/remote/$(key "$4")" ] ;;
+pull) cp "$S/remote/$(key "$3")" "$S/tags/$(key "$3")" ;;
+inspect)
+	[ -f "$S/container" ] || exit 1
+	case "$*" in *Running*) echo true ;; *) cat "$S/container" ;; esac ;;
+image)
+	case "$2" in
+	inspect)
+		ref=${*: -1}
+		id=$(id_of "$ref") || exit 1
+		case "$*" in
+		*'{{.Id}}'*) echo "$id" ;;
+		*Labels*) cat "$S/label/$id" ;;
+		esac ;;
+	ls)
+		for f in "$S"/tags/"$3"_*; do
+			[ -f "$f" ] || continue
+			tag=$(basename "$f" | sed "s/^$3_//")
+			case "$*" in *ID*) echo "$tag $(cat "$f")" ;; *) echo "$tag" ;; esac
+		done ;;
+	rm) shift 2; for r in "$@"; do [ "$r" = -f ] || rm -f "$S/tags/$(key "$r")"; done ;;
+	esac ;;
+tag) id=$(id_of "$2") || exit 1; echo "$id" >"$S/tags/$(key "$3")" ;;
+compose) cp "$S/tags/fjader_latest" "$S/container" ;;
+run) id=$(cat "$S/tags/fjader_latest"); [ ! -f "$S/check-fails/$id" ] || { echo "FAIL check"; exit 1; } ;;
+logs) echo "(container log)" ;;
+*) echo "unexpected docker $*" >&2; exit 99 ;;
+esac

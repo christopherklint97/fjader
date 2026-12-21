@@ -26,9 +26,9 @@ Everything in `architecture.md` section 3 (layout, import rule, tools). In addit
 | `test:e2e` | Playwright over `tests/e2e/`, Chromium and WebKit, against `dist/` |
 | `test:perf` | Playwright over `tests/perf/` |
 
-`scripts/serve.ts` is the static server for tests and previews, and later the server inside the deployed container image (package 17), so tests and production share one implementation of the header table. It runs under Bun, serves `dist/` (or the directory given as an argument), answers a missing file with status 404, sends `application/wasm` for `.wasm`, applies the rules in `public/_headers`, never serves a path outside its directory, and answers `GET /healthz` with 200, `Cache-Control: no-store` and `{ "buildId": "…" }` read from `dist/index.html`. The port comes from `PORT`.
+`scripts/serve.ts` is the static server for tests and previews, and later the server inside the deployed container image (package 17), so tests and production share one implementation of the header table. It runs under Bun, serves `dist/` (or the directory given as an argument), answers a missing file with status 404, sends `application/wasm` for `.wasm`, applies the rules in `public/_headers`, never serves a path outside its directory, and answers `GET /healthz` with 200, `Cache-Control: no-store` and `{ "ok": true, "buildId": "…" }` read from `dist/index.html` (`"ok": true` since package 17). The port comes from `PORT`.
 
-**Build id.** `vite.config.ts` computes the build id (`architecture.md` section 11), or takes it from the environment variable `FJADER_BUILD_ID` when set (a container build has no `.git`), and defines the constant `__BUILD_ID__`. The commit hash in the build id is 7 characters long, the same as in the image tag of package 17. `src/platform/build.ts` exports it as `BUILD_ID`. `index.html` carries `<meta name="fjader-build">`. The build uses `base: './'` so that the app runs from any path.
+**Build id.** `vite.config.ts` computes the build id (`architecture.md` section 11), or takes it from the environment variable `FJADER_BUILD_ID` when set (a container build has no `.git`), and defines the constant `__BUILD_ID__`. The commit hash in the build id is 7 characters long; the image tag of package 17 carries the full hash. `src/platform/build.ts` exports it as `BUILD_ID`. `index.html` carries `<meta name="fjader-build">`. The build uses `base: './'` so that the app runs from any path.
 
 **App shell.** `src/app/App.tsx`: error boundary, the fragment router (`#/` and `#/p/<projectId>`), and the two screens as placeholders `LibraryScreen` and `ProjectScreen`, which package 04 fills.
 
@@ -89,7 +89,7 @@ Everything in `architecture.md` section 3 (layout, import rule, tools). In addit
 - **On pull requests:**
   - Job `check` (arm64 runner, 10-minute limit): checkout with depth 2; the plan step; then, only when `code` is true: set up Bun at the version in `package.json`, restore the Bun package cache keyed on `bun.lock` (pull requests only restore it), `bun install --frozen-lockfile`, then `lint`, `check:imports`, `typecheck`, `test`. The job reports success for a docs-only change.
   - Job `browser` (`needs: check`, skipped unless `code` is true, 20-minute limit): runs in the container `mcr.microsoft.com/playwright:v<version>-noble`, where `<version>` equals the Playwright version in `bun.lock`; `scripts/check-playwright-version.ts` fails the `check` job when they differ. Steps: install, `build`, `test:e2e`, `test:perf`, upload `tests/perf/results/*.json`.
-- **On `main`:** job `release` (arm64 runner, skipped unless `code` is true): install, saving the Bun package cache (only `main` writes it), and `build`. It runs no lint, unit, end-to-end or performance suite. Package 17 turns this job into the container image build; until then it proves that `main` builds.
+- **On `main`:** job `release` (arm64 runner, skipped unless `code` is true): install, saving the Bun package cache (only `main` writes it), and `build`. It runs no lint, unit, end-to-end or performance suite. Package 17 turns this job into the container image build, job `image`, which also saves the Bun package cache when `bun.lock` changed; until then it proves that `main` builds.
 
 After this package merges, the `main` ruleset requires the checks `check` and `browser`.
 
@@ -115,7 +115,7 @@ None.
 6. A pull request with a lint error fails `check` and never starts `browser`.
 7. `scripts/serve.ts` answers `/assets/missing.js` with 404 and a body that is not the app shell.
 8. Changing the Playwright version in `package.json` without changing the container tag fails `check`.
-9. A push to `main` runs `release` only: no `check`, `browser`, end-to-end or performance step appears in the run.
+9. A push to `main` runs `release` only (`image` since package 17): no `check`, `browser`, end-to-end or performance step appears in the run.
 10. `scripts/serve.ts` answers `/healthz` with 200 and the build id of the served `dist/`, and answers `/../package.json` with 404.
 11. `README.md` says how to install, run, test and build.
 

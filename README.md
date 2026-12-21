@@ -39,3 +39,15 @@ bun run test:perf           # tests/perf/*.perf.ts, the budgets of docs/PLAN.md 
 Budget results are written to `tests/perf/results/`.
 
 The layout of the repository, the import rule and the tool chain are described in `docs/specs/architecture.md` section 3.
+
+## Self-hosting
+
+Fjäder is static files plus a small Bun server (`scripts/serve.ts`); writers' projects stay in their browsers, so the server stores nothing. CI publishes a container image for every app change on `main`, `ghcr.io/christopherklint97/fjader:sha-<commit>` (linux/arm64). Run it with `compose.yaml` behind any HTTPS reverse proxy:
+
+```sh
+install -m 600 .env.example .env   # set FJADER_PORT (loopback port) and FJADER_URL (HTTPS address)
+./scripts/deploy.sh --wait         # pull main's image, start it, check it; prints the rollback command
+./scripts/deploy.sh --rollback     # put the previous image back
+```
+
+`docs/hosting.md` covers the host's requirements, the cache headers, why the address should never change, and serving `dist/` from a static host instead.

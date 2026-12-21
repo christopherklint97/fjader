@@ -52,7 +52,7 @@ test('the page carries the build id, and /healthz reports the same one', async (
 	const health = await request.get('./healthz')
 	expect(health.status()).toBe(200)
 	expect(health.headers()['cache-control']).toBe('no-store')
-	expect(await health.json()).toEqual({ buildId: meta })
+	expect(await health.json()).toEqual({ ok: true, buildId: meta })
 })
 
 test('a missing asset is a 404, not the app shell', async ({ request }) => {

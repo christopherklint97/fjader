@@ -2,7 +2,8 @@ name: CI
 
 # Pull requests run the suites: `check` (lint, import rule, types, unit tests), then `browser`
 # (build, end-to-end and budget tests in Chromium and WebKit). `main` only receives squash merges
-# of pull requests that passed them, so a push to `main` runs `release` alone: install and build.
+# of pull requests that passed them, so a push to `main` runs `image` alone: the container image
+# of docs/specs/17-deploy.md, checked and pushed to GHCR.
 # Documentation-only changes skip all work; `check` still reports success and `browser` is
 # skipped, which satisfies the required checks.
 on:
@@ -124,10 +125,19 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  release:
+  image:
+    # The container image (docs/specs/17-deploy.md), pushes to main only: never for pull requests,
+    # so forks cannot push. It runs no test suite again (they passed on the pull request); it
+    # builds the image, starts it and runs scripts/check-deploy.ts against it, then pushes
+    # ghcr.io/<owner>/fjader:sha-<full commit hash>, the tag the server's deploy script pulls.
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -140,33 +150,102 @@ jobs:
           SHA: ${{ github.sha }}
           BEFORE: ${{ github.event.before }}
         run: scripts/ci-plan.sh
-      - uses: oven-sh/setup-bun@v2
+      - name: Build id
+        id: build
         if: steps.plan.outputs.code == 'true'
-        with:
-          bun-version-file: package.json
-      # Bun's package cache inside the workspace, so that the same relative path is cached on
-      # the runner and in the browser job's container.
-      - name: Bun cache directory
-        if: steps.plan.outputs.code == 'true'
-        run: echo "BUN_INSTALL_CACHE_DIR=$GITHUB_WORKSPACE/.bun-cache" >> "$GITHUB_ENV"
-      - name: Restore Bun packages
+        run: |
+          echo "id=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "bun=$(jq -r '.packageManager | sub("^bun@"; "")' package.json)" >> "$GITHUB_OUTPUT"
+      # The Bun package cache that pull requests restore is written here, on main, when bun.lock
+      # changed. Lookup only: nothing is downloaded when the cache already exists. These steps run
+      # before the registry login (packages are installed without their scripts), and a failure
+      # here does not fail the image.
+      - name: Look up Bun packages
+        continue-on-error: true
         id: bun-cache
         if: steps.plan.outputs.code == 'true'
         uses: actions/cache/restore@v6
         with:
           path: .bun-cache
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-${{ runner.arch }}-
-      - if: steps.plan.outputs.code == 'true'
-        run: bun install --frozen-lockfile
+          lookup-only: true
+      - uses: oven-sh/setup-bun@v2
+        continue-on-error: true
+        if: steps.plan.outputs.code == 'true' && steps.bun-cache.outputs.cache-hit != 'true'
+        with:
+          bun-version-file: package.json
+      - name: Install Bun packages
+        continue-on-error: true
+        if: steps.plan.outputs.code == 'true' && steps.bun-cache.outputs.cache-hit != 'true'
+        run: BUN_INSTALL_CACHE_DIR="$GITHUB_WORKSPACE/.bun-cache" bun install --frozen-lockfile --ignore-scripts
       - name: Save Bun packages
+        continue-on-error: true
         if: steps.plan.outputs.code == 'true' && steps.bun-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: .bun-cache
           key: ${{ steps.bun-cache.outputs.cache-primary-key }}
-      - if: steps.plan.outputs.code == 'true'
-        run: bun run build
-      - name: Check the build id
+      - uses: docker/setup-buildx-action@v4
         if: steps.plan.outputs.code == 'true'
-        run: grep -q "name=\"fjader-build\" content=\"${GITHUB_SHA::7}\"" dist/index.html
+      - uses: docker/login-action@v4
+        if: steps.plan.outputs.code == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build
+        if: steps.plan.outputs.code == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/arm64
+          # Loaded for the check below; pushed only after it passes.
+          load: true
+          push: false
+          provenance: false
+          build-args: |
+            FJADER_BUILD_ID=${{ steps.build.outputs.id }}
+            BUN_VERSION=${{ steps.build.outputs.bun }}
+          tags: ${{ env.IMAGE }}:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=AGPL-3.0-only
+            org.opencontainers.image.version=${{ steps.build.outputs.id }}
+          # Layer cache in GHCR, all stages (mode=max). Only main writes it.
+          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
+          cache-to: >-
+            ${{ github.ref == 'refs/heads/main' &&
+            format('type=registry,ref={0}:buildcache,mode=max', env.IMAGE) || '' }}
+      - name: Check the image
+        if: steps.plan.outputs.code == 'true'
+        env:
+          REF: ${{ env.IMAGE }}:sha-${{ github.sha }}
+          BUILD_ID: ${{ steps.build.outputs.id }}
+        run: |
+          docker run -d --name fjader-check --read-only --tmpfs /tmp -p 127.0.0.1:8080:8080 "$REF"
+          for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8080/healthz && break; sleep 1; done
+          echo
+          docker exec fjader-check bun scripts/check-deploy.ts --build-id "$BUILD_ID" http://localhost:8080 ||
+            { docker logs fjader-check; exit 1; }
+          # Only dist/ and the two scripts: no source, .git or .env.
+          contents=$(docker exec fjader-check find /app -mindepth 1 -maxdepth 2 -not -path '/app/dist/*' | sort)
+          expected=$(printf '%s\n' /app/dist /app/scripts /app/scripts/check-deploy.ts /app/scripts/serve.ts)
+          [ "$contents" = "$expected" ] || { echo "unexpected files in /app:"; echo "$contents"; exit 1; }
+          docker rm -f fjader-check > /dev/null
+      - name: Push
+        if: steps.plan.outputs.code == 'true'
+        env:
+          REF: ${{ env.IMAGE }}:sha-${{ github.sha }}
+        run: docker push -q "$REF"
+      - name: Summary
+        if: steps.plan.outputs.code == 'true'
+        continue-on-error: true
+        env:
+          REF: ${{ env.IMAGE }}:sha-${{ github.sha }}
+        run: |
+          raw=$(docker buildx imagetools inspect "$REF" --raw)
+          digest=$(jq -r '.manifests[]? | select(.platform.architecture == "arm64") | .digest' <<< "$raw" | head -1)
+          [ -z "$digest" ] || raw=$(docker buildx imagetools inspect "$IMAGE@$digest" --raw)
+          size=$(jq '[.layers[].size] | add' <<< "$raw")
+          echo "Pushed \`$REF\` ($((size / 1024)) KiB compressed). Deploy: \`./scripts/deploy.sh --wait\`" >> "$GITHUB_STEP_SUMMARY"

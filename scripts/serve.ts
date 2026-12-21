@@ -5,8 +5,10 @@
 //
 // It answers a missing file with a real 404 (never the app shell), sends application/wasm for
 // .wasm, applies the rules in <dir>/_headers, never serves a path outside <dir>, and answers
-// GET /healthz with the build id read from <dir>/index.html.
-import { readFileSync, realpathSync, statSync } from 'node:fs'
+// GET /healthz with the build id read from <dir>/index.html. Text, JSON and WASM files are sent
+// gzip-compressed to clients that accept it; they are compressed once, at start, and kept in
+// memory.
+import { readdirSync, readFileSync, realpathSync, type Stats, statSync } from 'node:fs'
 import path from 'node:path'
 
 export interface HeaderRule {
@@ -85,6 +87,34 @@ export function contentTypeOf(file: string): string {
 	return CONTENT_TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream'
 }
 
+/** Extensions whose files are sent gzip-compressed when the request accepts it. */
+const COMPRESSIBLE = new Set([
+	'.html',
+	'.js',
+	'.mjs',
+	'.css',
+	'.json',
+	'.map',
+	'.webmanifest',
+	'.wasm',
+	'.svg',
+	'.txt',
+	'.xml',
+])
+
+/** Whether an Accept-Encoding header allows gzip (and does not refuse it with q=0). */
+export function acceptsGzip(acceptEncoding: string | null): boolean {
+	let wildcard: boolean | null = null
+	for (const part of (acceptEncoding ?? '').split(',')) {
+		const [coding = '', ...params] = part.split(';').map((p) => p.trim().toLowerCase())
+		const q = params.find((p) => p.startsWith('q='))
+		const allowed = q === undefined || Number(q.slice(2)) > 0
+		if (coding === 'gzip') return allowed
+		if (coding === '*') wildcard = allowed
+	}
+	return wildcard ?? false
+}
+
 /** The build id in `<meta name="fjader-build" content="…">`, or null. */
 export function buildIdOf(html: string): string | null {
 	for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
@@ -98,18 +128,47 @@ export function buildIdOf(html: string): string | null {
 /** Files in the root that exist for the host, not for browsers. */
 const HIDDEN = new Set(['_headers'])
 
-function isFile(file: string): boolean {
+function statOf(file: string): Stats | null {
 	try {
-		return statSync(file).isFile()
+		return statSync(file)
 	} catch {
-		return false
+		return null
 	}
+}
+
+function isFile(file: string): boolean {
+	return statOf(file)?.isFile() ?? false
 }
 
 export function createHandler(dir: string): (request: Request) => Promise<Response> {
 	const root = realpathSync(path.resolve(dir))
 	const headerFile = path.join(root, '_headers')
 	const rules = isFile(headerFile) ? parseHeaderRules(readFileSync(headerFile, 'utf8')) : []
+	/** Compressed bodies by file, valid while the file's size and modification time match. */
+	const gzipped = new Map<
+		string,
+		{ size: number; mtimeMs: number; body: Uint8Array<ArrayBuffer> | null }
+	>()
+
+	/** The gzip body of a file, or null when compressing does not make it smaller. */
+	function gzipOf(file: string): Uint8Array<ArrayBuffer> | null {
+		const stats = statOf(file)
+		if (stats === null) return null
+		const cached = gzipped.get(file)
+		if (cached && cached.size === stats.size && cached.mtimeMs === stats.mtimeMs) return cached.body
+		const raw = readFileSync(file)
+		const compressed = Bun.gzipSync(raw)
+		const body = compressed.byteLength < raw.byteLength ? compressed : null
+		gzipped.set(file, { size: stats.size, mtimeMs: stats.mtimeMs, body })
+		return body
+	}
+
+	// Compress the build once, before the first request. A file that changes later (only in
+	// development) is compressed again when it is next requested.
+	for (const relative of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
+		const file = path.join(root, relative)
+		if (COMPRESSIBLE.has(path.extname(file).toLowerCase()) && isFile(file)) gzipOf(file)
+	}
 
 	function notFound(): Response {
 		const page = path.join(root, '404.html')
@@ -158,16 +217,28 @@ export function createHandler(dir: string): (request: Request) => Promise<Respon
 		if (pathname === '/healthz') {
 			const index = path.join(root, 'index.html')
 			const buildId = isFile(index) ? buildIdOf(readFileSync(index, 'utf8')) : null
-			return Response.json(buildId ? { buildId } : { error: 'no build id in index.html' }, {
-				status: buildId ? 200 : 503,
-				headers: { 'Cache-Control': 'no-store' },
-			})
+			return Response.json(
+				buildId ? { ok: true, buildId } : { ok: false, error: 'no build id in index.html' },
+				{
+					status: buildId ? 200 : 503,
+					headers: { 'Cache-Control': 'no-store' },
+				},
+			)
 		}
 
 		const found = resolve(pathname)
 		if (found === null) return notFound()
 		const headers = headersFor(rules, found.decoded)
 		headers.set('Content-Type', contentTypeOf(found.file))
+		if (COMPRESSIBLE.has(path.extname(found.file).toLowerCase())) {
+			headers.append('Vary', 'Accept-Encoding')
+			const body = acceptsGzip(request.headers.get('accept-encoding')) ? gzipOf(found.file) : null
+			if (body !== null) {
+				headers.set('Content-Encoding', 'gzip')
+				headers.set('Content-Length', String(body.byteLength))
+				return new Response(method === 'HEAD' ? null : body, { headers })
+			}
+		}
 		return new Response(method === 'HEAD' ? null : Bun.file(found.file), { headers })
 	}
 
