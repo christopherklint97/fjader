@@ -10,3 +10,4 @@ playwright-report/
 tests/perf/results/
 *.tsbuildinfo
 .bun-cache/
+dist-harness/

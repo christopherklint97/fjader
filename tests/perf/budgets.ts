@@ -43,6 +43,10 @@ export const budgets = {
 	blankDuringScroll: same(100),
 	/** Write batch in the storage worker, 95th percentile. */
 	writeBatchP95: same(20),
+	/** A change made to the change durable, 95th percentile (docs/specs/03-storage-worker.md). */
+	changeDurableP95: same(500),
+	/** Main-thread time per change sent to storage, 95th percentile (docs/specs/03-storage-worker.md). */
+	changeMainThreadP95: same(2),
 	/** Snapshot one scene. */
 	snapshotScene: same(50),
 	restoreScene: {

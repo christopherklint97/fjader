@@ -72,7 +72,9 @@ jobs:
     needs: check
     if: needs.check.outputs.code == 'true'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 20
+    # The storage budgets type for five minutes in each engine, and the kill test restarts each
+    # browser twenty times (docs/specs/03-storage-worker.md).
+    timeout-minutes: 45
     container:
       # The same version as @playwright/test in bun.lock (scripts/check-playwright-version.ts).
       image: mcr.microsoft.com/playwright:v1.66.1-noble
@@ -106,6 +108,9 @@ jobs:
       # A second build with another id, for the update-flow tests (tests/e2e/update.e2e.ts).
       - name: Build B
         run: FJADER_BUILD_ID="${GITHUB_SHA::7}-b" bun run build:second
+      # The storage test harness and the fixture, in dist-harness/ (never in dist/ or the image).
+      - name: Build the storage harness
+        run: bun run build:harness
       - run: bun run test:e2e
       - run: bun run test:perf
       - name: Summarise budgets

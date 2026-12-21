@@ -19,3 +19,4 @@ LICENSE
 Dockerfile
 .dockerignore
 compose.yaml
+dist-harness
