@@ -19,6 +19,10 @@ export interface OpenProjectOptions extends CreateProjectOptions {
 
 const appLifecycle = { onHidden, beforeReload }
 
+/** Marked each time a project is open with its tree in memory; the budget test reads it
+ * (docs/specs/04-project-state.md, "Performance budgets"). */
+export const PROJECT_OPEN_MARK = 'fjader:project-open'
+
 function aborted(): ProjectError {
 	return new ProjectError('io', 'the open was abandoned')
 }
@@ -54,7 +58,9 @@ export async function openProject(
 			lifecycle: options.lifecycle ?? appLifecycle,
 		})
 		try {
-			return await Promise.race([building, abandoned])
+			const project = await Promise.race([building, abandoned])
+			performance.mark(PROJECT_OPEN_MARK)
+			return project
 		} catch (error) {
 			// Abandoned while the tree loads: close the project once it exists.
 			void building
