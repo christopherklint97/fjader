@@ -18,11 +18,11 @@ The writer can keep earlier states of a scene, see what changed, and bring an ea
 
 **Storage handlers**, replacing the stubs in `handlers/snapshots.ts`:
 
-- `createSnapshot(sceneId, kind, name?)`: compacts the scene, copies its state into `snapshot` with its word count, applies retention, returns the `SnapshotMeta`.
+- `createSnapshot(sceneId, kind, name?)`: compacts the scene, copies its state into `snapshot` with its word count and byte length, applies retention, returns the `SnapshotMeta`.
 - `listSnapshots(sceneId)`: newest first, without states.
 - `getSnapshot(id)`, `renameSnapshot(id, name)`, `deleteSnapshot(id)`.
 - `beforeFirstUpdate(sceneId)`, called by the write path (package 03): implements the automatic rule. If the scene's stored state has words, and its newest snapshot is absent or older than 30 minutes, and the stored state differs from that snapshot's state, it stores an `auto` snapshot of the stored state in the same transaction as the incoming batch.
-- **Retention:** after each insert, for that scene, snapshots of kinds other than `manual` beyond the newest 30 are deleted.
+- **Retention**, after each insert and in the same transaction, as `architecture.md` section 4.6 specifies: age thinning of the scene's non-manual snapshots (newest 10 kept; then the newest per day for 30 days and the newest per week after that; at most 30), then the project-wide cap of 20 MB on all non-manual snapshots, oldest deleted first, never a scene's newest. Manual snapshots are never deleted by retention. The thinning is a pure function `thin(snapshots, now): SnapshotId[]` (the ids to delete) in `handlers/retention.ts`, unit-tested on its own.
 
 **`src/features/snapshots/`**
 
@@ -47,7 +47,7 @@ None in the schema; uses the `snapshot` table of version 1.
 
 1. Unit, over the `Db` interface: `createSnapshot` stores a state whose text equals the scene's text at that moment, including updates that were still in the log.
 2. Unit: the automatic rule creates one snapshot when a scene with words and no snapshot gets its first update; none on the second update; none when the newest snapshot is 10 minutes old; one when it is 31 minutes old; none for a scene with no words; none when the stored state equals the newest snapshot.
-3. Unit: with 35 automatic and 5 manual snapshots of one scene, a further automatic one leaves 30 non-manual and 5 manual.
+3. Unit, retention: 12 automatic snapshots taken within one hour keep the newest 10; automatic snapshots on 40 consecutive days keep the newest 10, then one per day back to 30 days, then one per week; no scene keeps more than 30 non-manual snapshots; 5 manual snapshots are kept through all of it. With the cap set to 1 MB in the test, inserting snapshots across many scenes deletes the oldest non-manual ones first until the total is under the cap, and never a scene's newest.
 4. Browser, both engines: take a snapshot, change the text, restore; the scene's plain text and marks equal the snapshot's; a "Before restore" snapshot exists holding the changed text.
 5. One Undo after a restore brings back the changed text.
 6. Restoring a snapshot whose text carries a provenance mark keeps the mark and its generation id.

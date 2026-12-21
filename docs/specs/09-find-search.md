@@ -32,9 +32,18 @@ export function matchAll(re: RegExp, body: string): TextRange[]   // skips zero-
 - `mode: 'text'` escapes the text and matches it literally. Whole word requires that the characters before and after the match are not letters, digits or underscore (Unicode-aware lookbehind and lookahead).
 - Flags: `g` and `u` always, `i` unless `caseSensitive`, `m` for regular expressions so that `^` and `$` match at paragraph boundaries.
 
-**`src/features/search/regex-worker.ts`** and `runRegexSearch(storage, q, limit): Promise<SearchResult>`: fetches `allText()`, starts a worker, posts the texts and the query, and terminates the worker when it answers or after two seconds, rejecting with code `invalid` and the message for "took too long".
+**`src/features/search/regex-worker.ts`** and `runRegexSearch`: fetches `allText()`, starts a worker, posts the texts and the query, and terminates the worker when it answers or after two seconds, rejecting with code `invalid` and the message for "took too long". The worker returns every match, not only the first `limit`, as ranges per scene, so that find can highlight and step through matches in regular-expression mode the way `searchScene` serves literal mode:
 
-**Components:** `features/find/FindBar.tsx` and `features/search/SearchPanel.tsx` replace the stubs. Highlights use `EditorPane.setDecorations('find', …)` for all matches in scenes the pane reports in view (from `viewport` events, extended to the mounted window) and `setDecorations('find-current', …)` for the current one. Going to a match calls `navigator.goTo(position, { select })`.
+```ts
+export interface RegexSearchResult extends SearchResult {
+  ranges: ReadonlyMap<SceneId, readonly TextRange[]>   // every match, scenes in manuscript order
+}
+export function runRegexSearch(storage: StorageClient, q: SearchQuery, limit: number): Promise<RegexSearchResult>
+```
+
+The ranges are computed with the same `matchAll` as everything else. The find bar keeps the last result while it is open and runs the search again when the text changes (the same refresh rule as literal mode).
+
+**Components:** `features/find/FindBar.tsx` and `features/search/SearchPanel.tsx` replace the stubs. Highlights use `EditorPane.setDecorations('find', …)` for all matches in scenes the pane reports in view (from `viewport` events, extended to the mounted window) and `setDecorations('find-current', …)` for the current one. The ranges come from `searchScene` in literal mode and from the last `RegexSearchResult` in regular-expression mode; next and previous step through the same ranges. Going to a match calls `navigator.goTo(position, { select })`.
 
 Registers the shortcuts `find.open`, `find.next`, `find.previous`, `search.open`.
 
@@ -61,12 +70,13 @@ None.
 7. Match case on: "The" does not match "the".
 8. A phrase containing spaces matches only where the words are adjacent in one paragraph.
 9. Regular expression `\bcolou?r\b` matches both spellings; `^She` matches only at the start of a paragraph.
-10. Regular expression `(a+)+$` against a planted line of 40 "a" characters followed by "b" is stopped within 2.5 seconds, the message appears, and a keystroke typed in the editor during the search becomes durable within one second.
-11. An invalid pattern shows a message and does not clear the previous results.
-12. The search panel groups by scene in manuscript order, shows at most 200 matches, and "Show all in this scene" lists the rest.
-13. A trashed scene's text is not found; restoring the scene makes it findable.
-14. With the find bar open, the browser's find does not open on the shortcut.
-15. No axe violations with the bar open and with the panel open.
+10. In regular-expression mode, matches are highlighted in every mounted scene, including scenes mounted after the search, and next and previous step through every match in manuscript order, including matches beyond the panel's first 200.
+11. Regular expression `(a+)+$` against a planted line of 40 "a" characters followed by "b" is stopped within 2.5 seconds, the message appears, and a keystroke typed in the editor during the search becomes durable within one second.
+12. An invalid pattern shows a message and does not clear the previous results.
+13. The search panel groups by scene in manuscript order, shows at most 200 matches, and "Show all in this scene" lists the rest.
+14. A trashed scene's text is not found; restoring the scene makes it findable.
+15. With the find bar open, the browser's find does not open on the shortcut.
+16. No axe violations with the bar open and with the panel open.
 
 ## Performance budgets
 
@@ -88,7 +98,7 @@ On the fixture, both engines, added to `tests/perf/`. The storage worker is not 
 
 ## Out of scope
 
-Replace and replace all (an open decision in `README.md`; `SceneStore.apply` is the write path it would use). Searching titles and synopses (quick open covers titles). Ranking by relevance. Matching that ignores accents. A full-text index.
+Replace and replace all (package 18, which builds on this package's find bar and results). Searching titles and synopses (quick open covers titles). Ranking by relevance. Matching that ignores accents. A full-text index.
 
 ## Dependencies
 

@@ -41,9 +41,10 @@ One package at the repository root, built with Vite. There are no workspaces: ev
 
 ```
 index.html
-package.json  bun.lock  vite.config.ts  tsconfig.json  biome.json
+package.json  bun.lock  vite.config.ts  tsconfig.json  biome.json  renovate.json
+Dockerfile  compose.yaml   the container image and how a server runs it (package 17)
 public/                 manifest.webmanifest, icons, 404.html, _headers
-scripts/                build-sw.ts, ci-plan.sh
+scripts/                build-sw.ts, ci-plan.sh, serve.ts, check-deploy.ts, deploy.sh
 src/
   main.tsx              entry: starts storage, renders the app
   model/                pure domain code: schema, plain text, ids, order keys, types
@@ -103,7 +104,17 @@ export interface FormatProfile {
   blockCommands: BlockCommand[]     // block types the toolbar offers
   estimateHeight(stats: SceneStats, layout: PaneLayout): number  // for unmounted slots
 }
+
+export type BlockKind = 'paragraph' | 'heading1' | 'heading2' | 'heading3' | 'blockquote' | 'scene_break'
+export interface BlockCommand {
+  kind: BlockKind
+  labelKey: string                  // key in src/i18n/en.ts; model/ does not import i18n/
+  apply: Command                    // ProseMirror command for a selection inside one scene
+  isActive(state: EditorState): boolean   // false for scene_break, which is inserted, not set
+}
 ```
+
+The editor's block commands (package 05's `EditorCommand`) run the profile's `BlockCommand` of the matching kind, so a Phase 2 profile brings its own block types without changing the editor.
 
 The project's profile id is stored in the project (section 5). The editor, the stores and the exporters receive the profile as a parameter and never import the prose schema directly. Reason: this is the one place a screenplay profile plugs in later. Rejected: importing `proseSchema` wherever it is needed, which would make Phase 2 a search-and-replace across the editor.
 
@@ -184,7 +195,7 @@ A snapshot is a stored copy of one scene's state at one moment: the output of `Y
 
 - **Kinds:** `manual` (the writer asked), `auto` (taken by the rule below), `pre-restore` (the state just before a restore), `pre-merge` (each scene just before a merge).
 - **Automatic rule:** when a scene receives its first update after being opened, and its newest snapshot is older than 30 minutes or does not exist, the storage worker first stores a snapshot of the state as it was before that update. A scene with no words is skipped, and so is a state identical to the newest snapshot. This keeps "how the scene looked before this sitting".
-- **Retention:** manual snapshots are kept until deleted. Of the other kinds, the newest 30 per scene are kept.
+- **Retention:** manual snapshots are kept until deleted. Snapshots of the other kinds are thinned by age, per scene: the newest 10 are kept; of the older ones, the newest of each local day is kept for 30 days and the newest of each week after that; never more than 30 per scene. A project-wide cap then applies to all non-manual snapshots together: at most 20 MB of stored state (the `bytes` column), deleting the oldest first, but never a scene's newest snapshot. Both rules run after every insert, in the same transaction. Reason: Spike B put one snapshot of every scene at about 2.2 MB, so 30 per scene across 600 scenes could reach about 66 MB, twice the stored-size budget for the project itself. Rejected: a fixed count per scene alone, which bounds each scene but not the project.
 - **Restore** writes the snapshot's content into the current document as one new change. It does not replace the stored state. Reason: the restore is then an ordinary edit, so it can be undone, the mounted editor updates without being rebuilt, and the document stays valid for sync later. Cost, from Spike B: 17 to 30 ms for a typical scene and 78 to 182 ms for a 10,000-word scene, which exceeds the 100 ms budget for that one case; PLAN section 6 is adjusted to say so. Rejected: replacing the stored state, which is faster (6 ms) but throws away undo history and is wrong for any document that is ever synced.
 
 ## 5. Database schema
@@ -243,9 +254,11 @@ CREATE TABLE snapshot (
   kind       TEXT NOT NULL CHECK (kind IN ('manual','auto','pre-restore','pre-merge')),
   name       TEXT,
   words      INTEGER NOT NULL,
+  bytes      INTEGER NOT NULL,   -- length of state, for the retention cap (section 4.6)
   state      BLOB NOT NULL
 ) WITHOUT ROWID;
 CREATE INDEX snapshot_scene ON snapshot(scene_id, created_at);
+CREATE INDEX snapshot_age ON snapshot(kind, created_at);
 
 CREATE TABLE bookmark (
   id         TEXT PRIMARY KEY,
@@ -264,6 +277,8 @@ CREATE TABLE daily_words (
 
 `meta` keys in version 1: `format` (always `fjader-project`), `project_id`, `title`, `profile` (`prose`), `lang` (a BCP 47 tag), `created_at`, `last_position` (JSON `{ sceneId, offset }`), `last_backup_at`, `changed_since_backup` (0 or 1), `target_words`, `target_daily`, `manuscript` (JSON with the author details the DOCX export needs).
 
+**`changed_since_backup`** is set to 1 in the same transaction by every write that changes what a backup would contain: committed text updates, every tree operation (create, update, move, trash, restore, purge, import), snapshots, bookmarks, and `setMeta` of anything other than `last_position`. Compaction, `last_position`, `daily_words` and the backup stamp itself (section 12) do not set it. It is cleared only by `markBackedUp` (package 13).
+
 Decisions in this schema:
 
 | Decision | Reason | Rejected |
@@ -274,7 +289,7 @@ Decisions in this schema:
 | No full-text index. | See section 9. | FTS5 word and trigram indexes. |
 | `chars` and `blocks` on `node`. | The windowing layer estimates the height of a scene it has never mounted from these two numbers, without loading the text. | Loading every scene to measure it. |
 
-**Migrations.** `PRAGMA user_version` is the schema version. Migrations are numbered modules in `src/storage/worker/migrations/`, each a function that receives the database; the worker runs the missing ones in order, each in its own transaction, when it opens a project. Migrations only go forward. Before migrating a database that already holds data, the worker writes a copy of the database file next to it (section 6.1) and keeps the most recent such copy. A database whose version is higher than the app knows is not opened: the worker reports `newer-schema` and the app offers to download the file unchanged. Reason: an older build can meet a newer database after a rollback or on a device that has not updated.
+**Migrations.** `PRAGMA user_version` is the schema version. Migrations are numbered modules in `src/storage/worker/migrations/`, each a function that receives the database. When it opens a project, the worker runs every missing migration in order **inside one transaction**, sets `user_version` to the new version in the same transaction, and commits once. If any migration throws, the whole transaction rolls back and the database is exactly as it was, at its old version, which the build that wrote it can still open. Reason: with one transaction per migration, a failure in the second of two migrations would leave an intermediate version that neither the old build nor the new one could open. Consequences for migration authors: a migration must not run statements SQLite refuses inside a transaction (`VACUUM`, changing the journal mode); the runner switches `foreign_keys` off before the transaction (it cannot change inside one), runs `PRAGMA foreign_key_check` before committing, and switches it on again, so a migration may rebuild a table. Migrations only go forward. Before migrating a database that already holds data, the worker writes a copy of the database file next to it (section 6.1) and keeps the most recent such copy. A database whose version is higher than the app knows is not opened: the worker reports `newer-schema` and the app offers to download the file unchanged. Reason: an older build can meet a newer database after a rollback or on a device that has not updated.
 
 ## 6. Storage worker
 
@@ -286,12 +301,12 @@ Everything is in the Origin Private File System under one root directory:
 fjader/
   projects/
     <projectId>/
-      info.json               { id, title, words, updatedAt, schemaVersion }
+      info.json               { id, title, words, bytes, updatedAt, schemaVersion }
       db/                     directory owned by the SQLite storage layer
       pre-migration.fjader    copy of the database before the last migration, if any
 ```
 
-`info.json` exists so that the list of projects can be shown without opening any database: the main thread lists `projects/` and reads each `info.json`. The storage worker rewrites it when the project is opened, renamed, flushed on hide, and closed. Rejected: a shared index database, which the storage layer cannot open from two tabs at once.
+`info.json` exists so that the list of projects, and each project's size in the storage settings, can be shown without opening any database (opening one would take its lock): the main thread lists `projects/` and reads each `info.json`. `bytes` is the database's page count times its page size when the file was written. The storage worker rewrites it when the project is opened, renamed, flushed on hide, and closed. Rejected: a shared index database, which the storage layer cannot open from two tabs at once.
 
 ### 6.2 SQLite configuration
 
@@ -306,7 +321,7 @@ Reasons, from Spike B: write batches take 0.3 to 0.5 ms at the median against 4 
 
 **One tab per project.** Before installing the storage layer, the worker takes an exclusive Web Lock named `fjader:project:<projectId>` and holds it for its lifetime. A second tab that opens the same project cannot get the lock; its worker reports `lock-waiting`, the tab shows "This project is open in another tab or window", and it takes over by itself when the first tab closes the project (Spike B measured 100 to 300 ms). Two tabs can have two different projects open. Rejected: letting the second tab read while it waits, which would need the first tab to answer its queries.
 
-**Isolation.** `src/storage/worker/sqlite.ts` is the only file that imports the SQLite package or names the storage layer. It exports `openDatabase(projectId)` and returns this interface, which the rest of the worker uses:
+**Isolation.** `src/storage/worker/sqlite.ts` is the only file that imports the SQLite package or names the storage layer. It exports `openDatabase(projectId)`, and `openInMemory(bytes)` for a database held only in memory (the backup export stamps its copy with it, package 13), and both return this interface, which the rest of the worker uses:
 
 ```ts
 export interface Db {
@@ -341,9 +356,10 @@ export interface StorageError { code: StorageErrorCode; message: string }
 
 export interface StorageClient {
   // lifecycle
-  open(p: { projectId: ProjectId; create?: NewProject; importFrom?: Uint8Array }): Promise<ProjectMeta>
+  open(p: { projectId: ProjectId; create?: NewProject; importFrom?: Uint8Array; importTitle?: string }): Promise<ProjectMeta>
   flush(): Promise<void>                 // resolves when every queued update is committed
   close(): Promise<void>                 // flush, compact, checkpoint, close, release the lock
+  restart(): Promise<void>               // terminate the worker, start a new one, reopen; emits 'restarted' (section 6.4)
   on(listener: (e: StorageEvent) => void): () => void
 
   // tree
@@ -353,7 +369,7 @@ export interface StorageClient {
   moveNode(id: NodeId, parentId: NodeId | null, ord: string): Promise<void>
   trashNode(id: NodeId): Promise<void>
   restoreNode(id: NodeId): Promise<void>
-  purgeNodes(ids: NodeId[]): Promise<void>                // deletes for good, with documents
+  purgeNodes(ids: NodeId[]): Promise<void>                // commits the queue first, then deletes for good, with documents
 
   // documents
   openDocs(sceneIds: SceneId[]): Promise<StoredDoc[]>     // buffers are transferred
@@ -383,36 +399,52 @@ export interface StorageClient {
   wordsToday(): Promise<{ day: string; startWords: number; endWords: number }>   // package 12
 
   // backup and diagnostics (package 13)
-  exportBackup(): Promise<Uint8Array>
+  exportBackup(): Promise<BackupExport>                   // the live project is not stamped
+  markBackedUp(b: { exportedAt: number; token: number }): Promise<void>   // after the file was saved
   stats(): Promise<{ bytes: number; freeBytes: number; schemaVersion: number; sqliteVersion: string }>
   check(): Promise<{ ok: boolean; detail: string }>
 }
 
 export interface StoredDoc { sceneId: SceneId; state: Uint8Array; updates: Uint8Array[]; lastSeq: number }
 export interface NewNode extends NodeRow { state?: Uint8Array }   // state: initial document of a scene
+export interface BackupExport {
+  bytes: Uint8Array      // the database file, stamped with last_backup_at = exportedAt (section 12)
+  exportedAt: number
+  token: number          // the worker's change counter at export time
+}
 
 export type StorageEvent =
   | { type: 'lock-waiting' }
-  | { type: 'durable'; sceneId: SceneId; seq: number }          // every update up to seq is committed
-  | { type: 'write-error'; error: StorageError; attempts: number }
+  | { type: 'durable'; sceneId: SceneId; seq: number }          // every update of the scene up to seq is stored
+  | { type: 'discarded'; sceneId: SceneId; seq: number }        // updates up to seq were dropped: the scene no longer exists
+  | { type: 'write-error'; error: StorageError; attempts: number; sceneId?: SceneId }   // sceneId: failure isolated to that scene
+  | { type: 'restarted'; meta: ProjectMeta }                    // a new worker has the project open (section 6.4)
+  | { type: 'stopped'; error: StorageError }                    // recovery failed; nothing more will be stored
   | { type: 'scene-stats'; sceneId: SceneId; words: number; chars: number; blocks: number }
 ```
 
-`NodeRow`, `ProjectMeta`, `NewProject`, `SearchQuery`, `SearchResult`, `TextRange`, `SnapshotMeta` and `Bookmark` are written out in the spec of package 01 and live in `model/types.ts` or `storage/protocol.ts`.
+`NodeRow`, `ProjectMeta`, `NewProject`, `SearchQuery`, `SearchResult`, `TextRange`, `GoOptions`, `SnapshotMeta` and `Bookmark` are written out in the spec of package 01 and live in `model/types.ts` or `storage/protocol.ts`. Each type is defined in exactly one file; other specs refer to it.
 
 Package 03 implements lifecycle, tree, documents and project settings. Every other handler exists from package 03 on as a stub in its own file under `src/storage/worker/handlers/` that rejects with `not-implemented`; the package that owns the feature replaces the stub. Reason: packages that add storage features then edit different files.
 
 ### 6.4 The write path
 
-1. The main thread gives each update of a scene the next sequence number, starting at `lastSeq + 1`, and posts it to the worker at once with `appendUpdate`. It keeps the update in memory until the worker reports it durable.
-2. The worker queues updates and commits the queue in one transaction **250 ms after the first queued update arrived**. Inserts use `INSERT OR IGNORE`, so a re-sent update is harmless.
-3. After the commit, the worker emits `durable` for each scene in the batch.
-4. The main thread calls `flush()` when the page becomes hidden (`visibilitychange` to `hidden`, and `pagehide`). The worker commits at once, then compacts scenes with a non-empty log, then rewrites `info.json`.
-5. If a commit fails, the worker keeps the batch, emits `write-error`, and retries every 250 ms. After three failures the main thread restarts the worker, reopens the project and sends every update it still holds again. If that fails too, the app shows the storage error screen (section 12).
+1. The main thread gives each update of a scene the next sequence number, starting at `lastSeq + 1`, and posts it to the worker at once with `appendUpdate`. It keeps the update in memory until the worker reports it `durable` or `discarded`.
+2. The worker queues updates and commits the queue in one transaction **250 ms after the first queued update arrived**. Inside that transaction each scene's updates are written under their own savepoint, so a failure in one scene rolls back that scene's part and the rest of the batch still commits.
+3. For each queued update the worker decides, in this order:
+   - the scene does not exist (it was deleted for good): the update is dropped and the worker emits `discarded` for it. It is not an error.
+   - `seq` is at or below `doc_state.seq`: the update is already folded into the stored state (a re-send after a restart); it counts as stored. Applying a Yjs update twice changes nothing, so no comparison is needed.
+   - a row with the same `(scene_id, seq)` exists: if its bytes are identical, the update counts as stored (a re-send); if they differ, two different changes claim one sequence number. That scene's part of the batch is rejected with `write-error` code `invalid` and its `sceneId`, and nothing is overwritten. Rejected: `INSERT OR IGNORE`, which would keep the first change and silently lose the second.
+   - otherwise it is inserted.
+4. After the commit, the worker emits `durable` for each scene whose part committed.
+5. The main thread calls `flush()` when the page becomes hidden (`visibilitychange` to `hidden`, and `pagehide`). The worker commits at once, then compacts scenes with a non-empty log, then rewrites `info.json`.
+6. `purgeNodes` first commits the queue, then deletes. With step 3, an update that reaches the worker after its scene was deleted can never fail a batch.
+7. If a scene's part fails for any reason other than `invalid`, or the whole commit fails, the worker keeps those updates, emits `write-error` (with `sceneId` when only one scene failed), and retries every 250 ms. An `invalid` scene is not retried: re-sending cannot fix it, and the SceneStore shows the error for that scene (section 12) while every other scene keeps saving.
+8. **Restart is owned by `client.ts`.** When a `write-error` reports its third attempt with a code other than `invalid`, or the worker dies (an `error` or `messageerror` event), the client calls its own `restart()`: it rejects every pending request with `io`, terminates the old worker, which releases the old worker's Web Lock, starts a new worker, which takes the lock as usual, and reopens the same project. When the project is open again it emits `restarted`. The SceneStore listens for `restarted` and re-sends every update it still holds, with its original sequence number, in order; step 3 makes the re-send safe whether or not the old worker had committed them. If reopening fails, or the new worker reaches three failed attempts too, the client emits `stopped` and stores nothing more; the app shows the notice of section 12.
 
-Measured in Spike B with these settings: a change is durable 251 to 257 ms after it is made at the 95th percentile, 314 ms at worst; a kill loses at most 300 ms of typing against a budget of one second. Rejected: 500 ms batches (already at the limit of the "written within 500 ms" requirement); committing every change (no measurable cost on this layer, but more flash writes).
+Measured in Spike B with these settings: a change is durable 251 to 257 ms after it is made at the 95th percentile, 314 ms at worst; a kill loses at most 300 ms of typing against a budget of one second. Rejected: 500 ms batches (already at the limit of the "written within 500 ms" requirement); committing every change (no measurable cost on this layer, but more flash writes). Savepoints were not part of Spike B's measurement; package 03's write-batch budget covers them.
 
-Step 5's restart also covers the risk Spike B could not test: a storage handle that no longer works after a phone has suspended the app for a long time.
+Step 8's restart also covers the risk Spike B could not test: a storage handle that no longer works after a phone has suspended the app for a long time.
 
 ### 6.5 Compaction
 
@@ -459,7 +491,9 @@ export type EditOrigin = 'edit' | 'structure'
 - `apply` changes a scene whether or not it is mounted. When the scene is mounted in a pane the change is dispatched to that editor; otherwise it is written to the `Y.Doc` through the binding's document-diff function. Package 04 must confirm that function behaves; the fallback is a temporary editor on a detached element.
 - Origin `edit` is a change the writer can undo. Origin `structure` is a text move made by split or merge and is not put on the undo stack (section 8.5).
 - A scene's `Y.Doc` stays in memory while it is mounted, while it has undo history, and while it has updates that are not yet durable. Otherwise it is destroyed on `release` and the worker is told with `closeDoc`.
-- `saveState()` is `saving` while any update awaits its `durable` event and `error` after a `write-error`.
+- `saveState()` is `saving` while any update awaits its `durable` event, and `error` after a `write-error` that has not been followed by `durable` for the same scene (or for every scene, when the error named none), after an `invalid` error until the project is reopened, and after `stopped`.
+- On `restarted` the SceneStore re-sends every update it holds (section 6.4, step 8). On `discarded` it drops the held updates of that scene up to `seq`.
+- A scene that is deleted for good is first released by the SceneStore: its `Y.Doc` is destroyed, its held updates are dropped, and its undo history is cleared (section 8.5). Only then does `ProjectStore.purge` call `purgeNodes`.
 
 **UndoCoordinator** gives the project one undo history (section 8.5).
 
@@ -469,7 +503,7 @@ export type EditOrigin = 'edit' | 'structure'
 export interface Navigator {
   current(): Position | null
   report(paneId: string, pos: Position): void    // called by a pane when its caret moves
-  goTo(pos: Position, opts?: { select?: { from: Position; to: Position } }): void
+  goTo(pos: Position, opts?: GoOptions): void   // GoOptions: model/types.ts (package 01)
   back(): void
   forward(): void
   canGoBack(): boolean
@@ -508,8 +542,9 @@ export interface EditorPane {
   destroy(): void
 }
 export interface ProjectSelection { anchor: Position; head: Position }
-export interface TextRange { start: number; end: number }   // offsets in one scene's plain text
 ```
+
+`Position`, `TextRange` (offsets in one scene's plain text) and `GoOptions` are the types of `model/types.ts` (package 01); the editor does not redefine them.
 
 ### 8.1 Mounting window
 
@@ -521,7 +556,7 @@ export interface TextRange { start: number; end: number }   // offsets in one sc
 - The pane asks the SceneStore to prefetch stored bytes for scenes within **six viewport heights**, so that mounting a scene that scrolls into view does not wait for the worker. If a scene enters the viewport before its bytes arrive, its slot stays empty until they do; the budget is that this never lasts 100 ms.
 - The editor state is created from the `Y.Doc` in the same task as the mount (y-prosemirror's `initProseMirrorDoc`), not one task later.
 
-Spike A measured 840 DOM elements with this window against 6,861 for the whole project, and jumps to any scene in at most 27 ms unthrottled.
+Spike A measured 840 DOM elements with this window against 6,861 for the whole project, and jumps to any scene in at most 27 ms in Chromium unthrottled, 107 ms at four times slowdown, and 130 ms in WebKit (the 10,000-word scene).
 
 ### 8.2 Scroll anchoring
 
@@ -545,7 +580,7 @@ Inside one scene, the caret and the selection are the browser's own. Across scen
 - **Selection.** A browser will not extend a selection out of the editor it began in (Spike A confirmed it). When a selection crosses a boundary, the pane keeps it as a `ProjectSelection` and draws it with decorations in each mounted scene. Dragging with a mouse, Shift with arrow keys and Shift with a click extend it; dragging near the top or bottom edge scrolls.
 - **Editing a cross-scene selection** goes through `SceneStore.apply` for each scene it touches: delete, type over, cut, paste over, and toggle a mark. Text is removed from each scene; no scene is removed, and the two ends are not joined. The caret ends at the start of the removed range.
 - **Copy** reads the text from the documents, not from the DOM, so it works for scenes that are not mounted. Select All selects the scene on first use and the whole manuscript on the second.
-- **Touch.** The system's selection handles stop at the scene boundary, and Phase 1 accepts that: on touch devices a selection made with the handles stays inside one scene. "Select scene" and "Select all" are offered in the selection menu. This is an open decision (see `README.md`).
+- **Touch.** The system's selection handles stop at the scene boundary, and Phase 1 accepts that: on touch devices a selection made with the handles stays inside one scene. "Select scene" and "Select all" are offered in the selection menu. The owner accepted this for Phase 1 (decision 3 in `README.md`); it is revisited after the phone check.
 
 ### 8.4 Decorations from outside
 
@@ -557,8 +592,9 @@ Each scene's `Y.Doc` has its own `Y.UndoManager`. The writer sees one history:
 
 - **Undo is chronological across the project.** Undo reverts the most recent change wherever it is, scrolls it into view, and puts the caret there. Redo does the reverse. A new change clears the redo history.
 - **A change that touches several scenes is one step.** Deleting a cross-scene selection is undone by one Undo.
-- **Typing is grouped** as the undo manager groups it: changes less than 500 ms apart in one scene are one step.
-- **Structure commands are not undo steps.** Creating, moving, renaming, trashing, splitting and merging are reversed by their opposite command or from the Trash. A merge takes a `pre-merge` snapshot of both scenes first. Text moved by split or merge uses origin `structure`, which the undo managers do not track, so a later Undo cannot bring moved text back a second time.
+- **Typing is grouped** as the undo manager groups it: changes less than 500 ms apart in one scene are one step, as long as no other scene was changed in between.
+- **Structure commands are not undo steps.** Creating, moving, renaming, trashing, splitting and merging are reversed by their opposite command or from the Trash. A merge takes a `pre-merge` snapshot of both scenes first. Text moved by split or merge uses origin `structure`, which the undo managers do not track.
+- **Structure commands reset the history of what they touch.** After a split or a merge, and when a scene leaves the manuscript (trashed, alone or with its folder, or deleted for good), the coordinator clears the undo and redo history of those scenes, and of every scene that shares an entry with one of them, repeated until no entry is left half-cleared; entries naming a cleared scene are removed. Reason: a `Y.UndoManager` step records positions in its own document, so undoing an edit made before a split would put text back into the original scene at the cut, and undoing half of a cross-scene step would leave the manuscript in a state the writer never saw. Rejected: clearing the whole project's history on every split (simpler, but loses unrelated history for nothing).
 - The history lives in memory and ends when the project is closed.
 
 ```ts
@@ -567,12 +603,18 @@ export interface UndoCoordinator {
   redo(): Promise<Position | null>
   canUndo(): boolean
   canRedo(): boolean
-  group<T>(fn: () => T): T             // every step recorded during fn becomes one step
+  group<T>(fn: () => Promise<T>): Promise<T>   // every step recorded until fn's promise settles becomes one step
+  clear(sceneIds: SceneId[]): void     // the reset rule above; called by ProjectStore
   subscribe(listener: () => void): () => void
 }
 ```
 
-The coordinator keeps a stack of entries, each a list of scene ids. It listens to every loaded scene's undo manager; when a manager records a step, the coordinator pushes an entry for that scene, or adds the scene to the open group. Undo pops an entry and calls `undo()` on each scene's manager. An entry whose scene is no longer in the manuscript is dropped.
+The coordinator keeps a stack of entries, each a list of scene ids, and listens to every loaded scene's undo manager:
+
+- **Entries.** When a manager adds a step (`stack-item-added` for an edit, not for the coordinator's own undo or redo), the coordinator pushes an entry for that scene, or adds the scene to the open group. A step a manager merges into its previous one (`stack-item-updated`) adds no entry.
+- **Keeping scenes apart.** When a manager adds a step for a scene other than the scene of the newest entry, the coordinator calls `stopCapturing()` on every other loaded manager. A later change in the earlier scene then starts a new step instead of merging into the old one, so typing in A, then B, then A within 500 ms gives three entries and Undo reverts the second A first. Without it the third change would merge into the first step, and Undo would revert B first.
+- **Groups.** `group(fn)` calls `stopCapturing()` on every loaded manager, opens a group, awaits `fn()`, calls `stopCapturing()` again on every manager loaded by then, and closes the group, even if `fn` rejects. Every step recorded while the group is open, in any scene, including scenes that `fn` loaded with `SceneStore.apply` after the group opened, joins the one entry. The group is asynchronous because `SceneStore.apply` is: a cross-scene delete that touches unmounted scenes must wait for them to load. A `group` called while another is open joins the outer group. The caller keeps the writer's input out of a group while it is open (package 07).
+- **Undo** pops an entry and calls `undo()` on each of its scenes' managers; redo does the reverse.
 
 Rejected: per-scene undo as the user-facing behaviour (Spike A found one Undo did not revert a cross-scene edit, and a writer does not think in scenes when pressing Undo); one `Y.Doc` for the project to get one history (gives up scene-sized storage).
 
@@ -592,7 +634,7 @@ Reasons, from Spike B: scanning all 300,000 words takes 7 to 16 ms for a substri
 
 This deviates from PLAN section 5, which named FTS5, and goes one step further than Spike B, which recommended keeping the word index and dropping only the trigram index. What is lost is ranking by relevance and matching that ignores accents; neither is what a writer expects from find. If projects grow to where a scan misses the budget, an FTS5 index over `doc_text` can be added by one migration; that is why `doc_text` has an integer key.
 
-**Regular expressions run in a separate, disposable worker.** A pattern that backtracks without end would otherwise stop the storage worker and with it every save. For a regular-expression query the main thread fetches the text with `allText()`, hands it to a search worker created for that query, and terminates that worker if it has not answered within two seconds. Literal queries cannot backtrack and run in the storage worker.
+**Regular expressions run in a separate, disposable worker.** A pattern that backtracks without end would otherwise stop the storage worker and with it every save. For a regular-expression query the main thread fetches the text with `allText()`, hands it to a search worker created for that query, and terminates that worker if it has not answered within two seconds. The search worker returns every match as ranges per scene, as well as the summary, because the storage worker's `searchScene` does not run regular expressions and find needs the ranges to highlight and step through matches. Literal queries cannot backtrack and run in the storage worker.
 
 ## 10. Where pagination and script formats plug in later
 
@@ -630,7 +672,7 @@ The failure this prevents is known from installed iPhone web apps: the browser r
 - If the app was fully closed, the waiting worker activates before the next launch and the app starts on the new build.
 - On activation a worker deletes every `fjader-*` cache that is not its own and claims the open pages.
 
-**The page checks who controls it.** On start and whenever its controller changes, the page asks the controlling worker for its build id. If the id differs from the page's own, the page flushes storage and reloads at once. This covers a second window that was open when another window applied an update, and a first visit during which a deploy happened between loading the page and installing the worker.
+**The page checks who controls it.** On start and whenever its controller changes, the page asks the controlling worker for its build id. If the id differs from the page's own, the page flushes storage and reloads: at once when no project is open or the page is hidden, and otherwise as soon as the writer has not typed for two seconds, with the update notice shown meanwhile. The wait keeps the reload from interrupting typing; it is short because the page's lazy files are no longer served once the other build has activated, and the recovery script would reload the page on the first one it needs. This covers a second window that was open when another window applied an update, and a first visit during which a deploy happened between loading the page and installing the worker.
 
 **Last line of defence.** A small inline script in `index.html` reloads the page once if a same-origin script or stylesheet fails to load or a lazy chunk fails to import, with a 30-second guard in `sessionStorage` against reload loops. It runs even when no worker controls the page.
 
@@ -649,7 +691,7 @@ Rejected: Workbox precaching, whose install is per file and whose routing we wou
 | `/sw.js`, `/manifest.webmanifest` | `Cache-Control: no-cache` | A stale copy keeps a device on an old build. |
 | any 404 | `Cache-Control: no-store` | A cached 404 for a file name outlives the deploy that brings the file back. |
 
-`public/_headers` carries these rules in the format Cloudflare and Netlify read. A host that cannot set headers (GitHub Pages) still serves a correct app, because the service worker does not rely on them.
+`public/_headers` carries these rules in the format Cloudflare and Netlify read. `scripts/serve.ts` reads the same file and applies it, both in the tests and as the server inside the container image that is deployed (package 17), so tests and production share one implementation of the table. A host that cannot set headers (GitHub Pages) still serves a correct app, because the service worker does not rely on them.
 
 ## 12. Errors and data-loss prevention
 
@@ -658,14 +700,14 @@ Rejected: Workbox precaching, whose install is per file and whose routing we wou
 1. **Fast, acknowledged saves.** Section 6.4. The interface shows the SceneStore's save state: "Saved", "Saving…", or an error.
 2. **Flush on hide**, because a phone gives no later chance.
 3. **Storage persistence.** When the first project is created the app calls `navigator.storage.persist()` and shows the answer in the storage settings. Spike B could not test what phones answer.
-4. **Backup file.** A project exports to one file with the extension `.fjader`, which is the project's SQLite database after a checkpoint. Any SQLite tool can open it. Importing a backup always creates a separate project with a new id and never overwrites an existing one. The app records the time of the last backup and, when a project has changed and has not been backed up for seven days, shows a reminder. Spike B did not measure exporting the database file; package 13 must prove the round trip.
+4. **Backup file.** A project exports to one file with the extension `.fjader`, which is the project's SQLite database after a checkpoint. Any SQLite tool can open it. Importing a backup always creates a separate project with a new id and never overwrites an existing one. The app records the time of the last backup and, when a project has changed and has not been backed up for seven days, shows a reminder. The time is written into the exported copy before it is handed over, and into the live project only after `saveFile` has resolved, so a cancelled share sheet or a failed save never counts as a backup; a change made between the export and the save keeps the project marked as changed. Spike B did not measure exporting the database file; package 13 must prove the round trip.
 5. **Snapshots** (section 4.6) and the **Trash** (section 4.2) protect against the writer's own mistakes.
 6. **Migrations** copy the database first (section 5).
 
 **Error handling.**
 
 - Every storage failure reaches the main thread as a `StorageError` with a code. The app maps each code to one screen or notice with a plain explanation and the actions that make sense: `unavailable` (cannot store projects in this browser), `quota` (out of space; export a backup, free space), `corrupt` and `migration-failed` (download the raw database file; restore from a backup), `newer-schema` (update the app; download the file).
-- A write failure that survives the restart in section 6.4 shows a notice that cannot be dismissed, "Your latest changes are not being saved", with a button that downloads the open scenes' text from memory.
+- A write failure that survives the restart in section 6.4 (the `stopped` event), or a scene whose updates were rejected as `invalid`, shows a notice that cannot be dismissed, "Your latest changes are not being saved", with a button that downloads the open scenes' text from memory. For an `invalid` scene the notice names that scene, and every other scene keeps saving.
 - A React error boundary surrounds each pane and the whole app. An exception in the interface does not stop the storage worker; the boundary shows what happened and offers "Reload" and "Export backup".
 - The worker runs `PRAGMA quick_check` once per session after the project is open and idle, and reports a failure as `corrupt`.
 - `navigator.storage.estimate()` is never shown as a project's size; Spike B found it reports a high-water mark. The storage settings show the database's own page count times page size.
@@ -682,7 +724,8 @@ Rejected: Workbox precaching, whose install is per file and whose routing we wou
 
 `tests/perf/budgets.ts` is the single table of thresholds, copied from PLAN section 6. Each package adds the measurements for the budgets it must prove. Rules:
 
-- Chromium runs with CPU slowed four times and is held to the **phone** budgets; WebKit runs unthrottled and is held to the phone budgets. Spike A argues that four times slower than this class of machine is slower than the target phones, so this is the strict side. One known exception is written into the table: keystroke latency in the 10,000-word scene is checked unthrottled (Spike A measured 44 ms at four times slowdown against 32 ms).
+- Chromium runs with CPU slowed four times and is held to the **phone** budgets; WebKit runs unthrottled and is held to the phone budgets. Spike A argued that four times slower than its host is slower than the target phones. CI runners are faster than that host, so on CI four times slowdown is less strict than it was in the spike, and the phone checks, not CI, are what show a budget holds on a phone. One known exception is written into the table: keystroke latency in the 10,000-word scene is checked unthrottled (Spike A measured 44 ms at four times slowdown against 32 ms).
+- **WebKit's frame times measure the host, not the app.** Playwright's Linux WebKit paints in software. Spike A saw scroll frames of about 100 ms in WebKit for every variant, including the static single editor, and a keystroke 99th percentile of 97 ms at device pixel ratio 2 that fell to 18 ms at pixel ratio 1. So: budget tests run WebKit at device pixel ratio 1; budgets on frame length (the longest frame during a fling) apply to Chromium only; WebKit still runs every check that measures the app's own work, such as how long a slot in the viewport stays unmounted. Functional browser tests keep the phone viewport at pixel ratio 2 in both engines.
 - CPU throttling does not reach workers (Spike C), so storage and search timings are effectively unthrottled.
 - Each timing is the median of at least five runs, or a percentile over at least 300 samples for keystrokes. A failed measurement is run once more before the job fails.
 - Results are written as JSON, attached to the workflow run, and summarised in the job summary.
@@ -725,13 +768,15 @@ Rejected: a component library for accessible widgets. Native elements cover dial
 
 ## 17. Provisional decisions and what changes if a phone check fails
 
+The phone checks gate the first release to writers, not the merging of packages (decision 2 in `README.md`). Each provisional choice is isolated so that a failed check changes one module after the fact.
+
 | Provisional item | Evidence so far | Isolated in | If the phone check fails |
 |---|---|---|---|
 | Correcting `scrollTop` during a scroll | 0.00 px shift in Chromium and desktop WebKit, including touch flicks in Chromium | `src/editor/windowing/anchor.ts` | First: switch to the browser's own anchoring (`?anchor=native` becomes the default). If that also fails: position slots absolutely and re-base their offsets only while the scroll is at rest; Spike A estimates up to eight days. Nothing outside the file and the slot's CSS changes. |
 | `opfs-sahpool` on phones: speed, kills, long suspension, eviction | 128 kills without corruption on desktop engines; phones not run | `src/storage/worker/sqlite.ts` | A handle lost after suspension is already handled by the worker restart (section 6.4). A systematic failure means replacing the file's contents with wa-sqlite's `OPFSCoopSyncVFS` in a build of our own; the `Db` interface and the protocol stay. Writes would take 4 to 5 ms instead of under 1 ms, still inside the 20 ms budget. |
 | On-screen keyboard and `visualViewport` | Not tested on any device | `src/platform/keyboard.ts` | Changes stay in that file and the toolbar's positioning. |
 | Typing with autocorrect, dictation, swipe input and Android composition | Automation cannot drive them | The per-scene editor is plain ProseMirror, which has code paths for these | A defect here is a ProseMirror issue to work around per scene; the windowing layer only has to keep a composing scene mounted, which it does. |
-| Touch selection across scenes | Expected to stop at the boundary; not tested | `src/editor/selection/` | Custom handles, about ten days in Spike A's estimate. Decide after the phone test. |
+| Touch selection across scenes | Expected to stop at the boundary; not tested | `src/editor/selection/` | Custom handles, about ten days in Spike A's estimate. Decide after the phone test (decision 3 in `README.md`). |
 | Very long scenes | 44 ms keystroke at four times slowdown in a 10,000-word scene | Not isolated | If phones show lag, cap how much of a long scene one editor holds. Not built in Phase 1. |
 | `persist()` and eviction on iOS | Refused in headless browsers; unknown on phones | Backup reminders do not depend on it | If iOS refuses, the reminder interval for unbacked changes is shortened. |
 | Scroll stops, blank areas during a fling | A long frame is the only signal automation gives | Mounting window sizes in `src/editor/windowing/` | Widen the prefetch and mounting margins. |

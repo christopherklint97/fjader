@@ -36,7 +36,7 @@ export function subscribeUpdates(listener: () => void): () => void
 export function applyUpdate(): Promise<never>                  // run beforeReload callbacks, activate, reload
 ```
 
-`startUpdates` registers `sw.js` with `updateViaCache: 'none'`, checks for updates as section 11 says, applies a waiting update when the page is hidden or no project is open, and performs the build id check against the controlling worker.
+`startUpdates` registers `sw.js` with `updateViaCache: 'none'`, checks for updates as section 11 says, applies a waiting update when the page is hidden or no project is open, and performs the build id check against the controlling worker. When that check finds another build and a project is open in a visible page, it shows the notice and reloads once two seconds have passed without a `keydown`, `input` or composition event on the document, which it listens for itself (`sw/` imports nothing but `platform/`).
 
 **`src/app/UpdateNotice.tsx`**: the notice, shown while `updateReady()` is true.
 
@@ -62,7 +62,7 @@ The browser tests use a test server that can switch between two builds, A and B,
 5. If the server answers 404 for one file of B, B's worker never activates, the page stays on A, and no cache for B exists. When the server is repaired, the next update check installs B.
 6. If the server answers the request for B's `index.html` with A's `index.html`, B's install fails as in 5.
 7. If the server answers a missing asset with the app shell and status 200, the install fails as in 5.
-8. With two windows on build A, applying the update in one reloads the other onto B within 5 seconds.
+8. With two windows on build A, applying the update in one reloads the other onto B within 5 seconds. If the writer is typing in the other window, it does not reload while keys keep arriving less than two seconds apart, and reloads within 3 seconds after the last key, with nothing typed lost.
 9. A page loaded from the network on build A whose worker installs build B (server switched between the two requests) reloads onto B before any project is opened.
 10. When a script named by the document fails to load, the page reloads once and not a second time within 30 seconds.
 11. `applyUpdate` awaits every `beforeReload` callback before the reload.

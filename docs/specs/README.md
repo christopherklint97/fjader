@@ -1,6 +1,6 @@
 # Phase 1 specs
 
-Phase 1 is the prose-writing MVP defined in `docs/PLAN.md` section 10: project tree, prose editor, composite view, navigation and search, snapshots, word targets, focus mode, offline PWA, backup file, DOCX manuscript export, and DOCX, Markdown and text import.
+Phase 1 is the prose-writing MVP defined in `docs/PLAN.md` section 10: project tree, prose editor, composite view, navigation and search, find and replace (added by the owner's decision 4), snapshots, word targets, focus mode, offline PWA, backup file, DOCX manuscript export, and DOCX, Markdown and text import.
 
 Read in this order:
 
@@ -31,7 +31,8 @@ A **work package** is something one engineer can build in one reviewable pull re
 | 14 | `14-docx-export.md` | DOCX in standard manuscript format | 01, 03, 04 |
 | 15 | `15-import.md` | Import of DOCX, Markdown and text with a correctable split into chapters and scenes | 01, 03, 04 |
 | 16 | `16-split-view.md` | Two panes side by side on wide screens | 05, 07 |
-| 17 | `17-deploy.md` | Publishing `main` to the permanent address with the right headers | 00, 02, decision 1 |
+| 17 | `17-deploy.md` | A container image of each `main` build, served with the right headers, and the script that runs it on the owner's server | 00, 02 |
+| 18 | `18-find-replace.md` | Replace and replace all, from the find bar | 07, 09 |
 
 ## Dependency graph
 
@@ -64,6 +65,8 @@ graph TD
   P05 --> P16[16 split view]
   P07 --> P16
   P02 --> P17[17 deploy]
+  P07 --> P18[18 find and replace]
+  P09 --> P18
 ```
 
 ## What can be built at the same time
@@ -77,10 +80,10 @@ Packages in the same row touch different files and can be written at the same ti
 | C | 03, 04 | 01 is merged. 04's unit work uses the in-memory storage client it defines; its browser tests need 03. |
 | D | 05, 06, 10, 11, 12, 13, 14, 15 | 03 and 04 are merged. 13, 14 and 15 do not need the editor. 06, 10, 11 and 12 can be written alongside 05, but their end-to-end tests that look at the text need 05, so they merge after it. |
 | E | 07, 08, 09 | 05 is merged |
-| F | 16 | 07 is merged |
-| any time after B | 17 | 02 is merged and decision 1 is made |
+| F | 16, 18 | 07 is merged; 18 also needs 09 |
+| any time after B | 17 | 02 is merged |
 
-The longest chain is 00, 01, 04, 05, 07, 16. The first build a writer can use for real work is the end of stage D with 05, 06 and 13 merged: write, structure, and get the text out again. Packages 14 and 15 make it a manuscript tool; stage E makes it comfortable.
+The longest chain is 00, 01, 04, 05, 07, 16. The first build a writer can use for real work is the end of stage D with 05, 06 and 13 merged: write, structure, and get the text out again. Packages 14 and 15 make it a manuscript tool; stage E makes it comfortable. A **release to writers** means the first build that anyone other than the owner stores real work in; the real-device checks below gate it, not the merging of packages.
 
 Why packages in one stage do not collide:
 
@@ -100,69 +103,48 @@ A package is done when all of these hold:
 5. Runtime dependencies it adds are in the table in `architecture.md` section 3 and in `THIRD_PARTY_NOTICES.md` where code or fonts are bundled.
 6. If what was built contradicts `docs/PLAN.md`, the plan is corrected in the same pull request.
 
-## Open decisions for the owner
+## Decisions
 
-Each has a recommendation. Decision 1 blocks package 17 only; the others have defaults written into the specs and block nothing.
+The owner decided all six on 2026-12-21. The analysis behind each is kept short; the specs carry the consequences.
 
-### 1. Where the app is hosted, and at what address
+### 1. Hosting: self-hosted for now, public later
 
-The built app is static files. Three hosts are possible, because Spike B found that storage needs no cross-origin isolation headers; had it needed them, GitHub Pages would have been ruled out.
+**Decided:** self-hosted for now: a container image (built in CI, published to the GitHub container registry) run on the owner's own server and reachable only on the owner's private network over HTTPS; public hosting later.
 
-| | GitHub Pages | Cloudflare Pages | Container on the owner's server |
-|---|---|---|---|
-| Cost and upkeep | none | none; needs an account and one deploy token | an image build in CI and a server to keep running |
-| Control of cache headers | none: every file gets the same short lifetime | full, through `public/_headers` | full |
-| Real 404 for missing files | yes, with `404.html` | yes, with `404.html` | yes |
-| Availability for first visits and updates | the host's | the host's | the server's; an installed app keeps working offline either way |
-| Custom domain | yes | yes | yes |
+- The app is static files and needs no cross-origin isolation headers (Spike B), so any static host works. A container gives full control of the cache headers and a real 404, using the same server code the tests use (`scripts/serve.ts`); its cost is an image build on `main` and a server to keep running. Package 17 specifies it.
+- **The address is permanent, and the private address is not the permanent one.** Everything a writer stores is kept by the browser under the app's origin, and changing the address strands it there. When public hosting arrives it should be on a domain the project controls (not `<user>.github.io/fjader/`, whose origin is shared with the account's other sites, nor a host's own subdomain), and anyone who stored work at the private address must move it by backup and restore (package 13). Until then, only the owner should store real work in the app.
+- **The update strategy does not depend on the host.** The service worker verifies and serves one complete build on any host (`architecture.md` section 11); headers are a second layer.
 
-Two facts matter more than the table:
+### 2. Building before the phone checks
 
-- **The address is permanent.** Everything a writer stores is kept by the browser under the app's origin. Changing the address later strands every writer's projects at the old one. Choose a domain the project controls, once, before anyone stores real work. Do not use `<user>.github.io/fjader/` (the origin is shared with the account's other sites, which could read the stored projects) or a host's own subdomain as the permanent address.
-- **The update strategy does not depend on cache headers.** The service worker verifies and serves one complete build on any host (`architecture.md` section 11). Headers are a second layer of protection, and they shorten the time a first visit can be stale.
-
-**Recommendation:** a custom domain, served by Cloudflare Pages. It gives the second layer (header control) at no running cost and without tying the app's availability to one server. If avoiding another account matters more than header control, GitHub Pages behind the same custom domain is acceptable, and moving between the two later does not change the origin. The owner's server is the fallback if neither is wanted.
-
-### 2. Start building before the phone checks, or after
-
-Spike B says not to start Phase 1 on its recommendation until its phone checklist has been run; Spike A's recommendation is provisional for the same reason.
-
-**Recommendation:** start now, and run the Spike A and Spike B phone checklists on a real iPhone and a real Android phone while packages 00 to 02 are built; they do not depend on the outcome. The specs isolate each provisional choice in one module (`architecture.md` section 17), so a failed check changes one file, not the plan. The checks must be done before package 03 and package 05 are merged, because those two packages build on the provisional choices.
+**Decided:** keep building. The Spike A and Spike B phone checklists stay open owner checks, recorded in the table below. They no longer block merging packages 03 and 05; they block a release to writers. The specs isolate each provisional choice in one module (`architecture.md` section 17), so a failed check changes one module after the fact.
 
 ### 3. Selection across scenes on touch devices
 
-The system's selection handles are expected to stop at a scene boundary (not yet tested). Custom handles are about ten days of work in Spike A's estimate.
-
-**Recommendation:** accept selection within one scene on touch in Phase 1, with "Select scene" and "Select all" in the selection menu, as package 07 specifies. Revisit after the phone check and after writers have used it.
+**Decided:** selection within one scene on touch in Phase 1, with "Select scene" and "Select all" in the selection menu, as package 07 specifies. The system's handles are expected to stop at a scene boundary (not yet tested); custom handles are about ten days of work in Spike A's estimate. Revisit after the phone check and after writers have used it.
 
 ### 4. Find and replace
 
-`docs/PLAN.md` section 7 lists find and search but not replace. Renaming a character across a manuscript is a routine need, and the write path for it exists (`SceneStore.apply`, grouped into one undo step).
-
-**Recommendation:** add replace and replace all as one further package after 09, two to three days by Spike A's estimate. It is not in the specs because the plan does not name it.
+**Decided:** add replace and replace all as package 18, after 09. Renaming a character across a manuscript is a routine need, and the write path exists (`SceneStore.apply`, grouped into one undo step). `docs/PLAN.md` section 7 now names it.
 
 ### 5. Split view in the MVP
 
-The plan puts split view in Phase 1. It is the last package and nothing depends on it.
-
-**Recommendation:** keep it in Phase 1 but treat it as the first thing to postpone if the phase runs long. The first usable build does not need it.
+**Decided:** keep split view (package 16) in Phase 1, as the first thing to postpone if the phase runs long. Nothing depends on it, and the first usable build does not need it.
 
 ### 6. Search without a full-text index
 
-`architecture.md` section 9 drops the FTS5 index the plan named and Spike B partly kept, because a scan of the whole manuscript took 7 to 25 ms in Spike B and find needs the scan anyway. What is given up is relevance ranking and accent-insensitive matching.
-
-**Recommendation:** accept. An index can be added later by one migration without touching anything else. This is listed as a decision because it reverses a line of the plan.
+**Decided:** no full-text index in Phase 1. `architecture.md` section 9 drops the FTS5 index the plan named and Spike B partly kept, because a scan of the whole manuscript took 7 to 25 ms in Spike B and find needs the scan anyway. What is given up is relevance ranking and accent-insensitive matching. An index can be added later by one migration without touching anything else.
 
 ## Real-device checks still open
 
-No real phone has been tested. Automated tests in desktop browsers do not close these.
+No real phone has been tested. Automated tests in desktop browsers do not close these. They are open owner checks; none of them blocks merging a package (decision 2).
 
 | Check | Where the steps are | Must pass before |
 |---|---|---|
-| Storage on phones: speed, 20 kills, lock for ten minutes, memory pressure, restart, private tab, `persist()` | `docs/spikes/results/B.md`, "Manual phone checklist" | merging package 03 |
-| Editing on phones: typing with autocorrect, dictation and composition; fling scrolling with and without `?anchor=native`; keyboard and toolbar; selection handles at a scene boundary; returning after a minute away | `docs/spikes/results/A.md`, section 6 | merging package 05 |
-| The same editing checks on the real app | repeat the Spike A list on a build with package 05 | releasing a build to writers |
-| On-screen keyboard and toolbar position | package 08, criterion 4 by hand on both phones | merging package 08 |
-| Saving a backup and an exported file from an installed iPhone app | package 13 | merging package 13 |
-| The update flow on an installed iPhone app | package 17, criterion 5 | first public release |
+| Storage on phones: speed, 20 kills, lock for ten minutes, memory pressure, restart, private tab, `persist()` | `docs/spikes/results/B.md`, "Manual phone checklist" | a release to writers |
+| Editing on phones: typing with autocorrect, dictation and composition; fling scrolling with and without `?anchor=native`; keyboard and toolbar; selection handles at a scene boundary; returning after a minute away | `docs/spikes/results/A.md`, section 6 | a release to writers |
+| The same editing checks on the real app | repeat the Spike A list on a build with package 05 | a release to writers |
+| On-screen keyboard and toolbar position | package 08, criterion 4 by hand on both phones | a release to writers |
+| Saving a backup and an exported file from an installed iPhone app | package 13 | a release to writers |
+| The update flow on an installed iPhone app | package 17, criterion 7 | a release to writers |
 | Final Draft page counts against the current version (the comparison so far is against Final Draft 8 exports from 2012) | `docs/spikes/results/C.md`, section 9 | starting Phase 2; it does not affect Phase 1 |

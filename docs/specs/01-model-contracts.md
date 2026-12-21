@@ -69,10 +69,12 @@ export interface ProjectMeta {
   manuscript: ManuscriptInfo
 }
 export interface NewProject { title: string; lang: string }
-export interface ProjectInfo { id: ProjectId; title: string; words: number; updatedAt: number; schemaVersion: number }
+export interface ProjectInfo { id: ProjectId; title: string; words: number; bytes: number; updatedAt: number; schemaVersion: number }   // from info.json
 ```
 
-**`model/profile.ts` and `model/prose.ts`**: the `FormatProfile` interface and the `prose` profile, as in `architecture.md` section 4.1.
+**`model/profile.ts` and `model/prose.ts`**: the `FormatProfile`, `BlockKind` and `BlockCommand` types and the `prose` profile, as in `architecture.md` section 4.1.
+
+- `prose.blockCommands` has one entry per `BlockKind`: paragraph, three heading levels, block quote (toggled) and scene break (inserted after the caret's block).
 
 - `PaneLayout` is `{ contentWidth: number; charWidth: number; lineHeight: number; blockGap: number; scenePadding: number }`, all in CSS px.
 - `prose.estimateHeight(stats, layout)` returns `2 * scenePadding + lines * lineHeight + blocks * blockGap`, where `lines = ceil(chars * 1.035 / (contentWidth / charWidth)) + ceil(blocks / 2)`. The factor 1.035 is the line-breaking waste Spike A measured; the second term is the half line each block wastes on average.
@@ -105,7 +107,7 @@ export function stateFromDoc(doc: PMNode): Uint8Array        // a new Y.Doc's fu
 export function emptySceneState(profile: FormatProfile): Uint8Array
 ```
 
-**`storage/protocol.ts`**: every type in `architecture.md` section 6.3 (`StorageClient`, `StorageError`, `StorageEvent`, `StoredDoc`, `NewNode`) plus these, which later packages implement:
+**`storage/protocol.ts`**: every type in `architecture.md` section 6.3 (`StorageClient`, `StorageError`, `StorageEvent`, `StoredDoc`, `NewNode`, `BackupExport`) plus these, which later packages implement:
 
 ```ts
 export interface SearchHit { sceneId: SceneId; range: TextRange; before: string; match: string; after: string }

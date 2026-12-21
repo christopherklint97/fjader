@@ -29,7 +29,7 @@ Inside `src/editor/`; the `EditorPane` interface does not change.
 - `text/plain`: blocks separated by one empty line; scenes separated the same way; a scene break as a line containing `#`.
 - `text/html`: `<div data-fjader="1">` containing the blocks as the schema's DOM output, including `data-prov` and `data-gen` on provenance spans. Reading it back through the schema preserves provenance (`architecture.md` section 4.3, rule 4).
 
-**Editing through the stores.** Every change to a cross-scene selection is made with `SceneStore.apply(sceneId, 'edit', …)` for each scene, all inside one `UndoCoordinator.group()`.
+**Editing through the stores.** Every change to a cross-scene selection is made with `SceneStore.apply(sceneId, 'edit', …)` for each scene, all awaited inside one `await UndoCoordinator.group(async () => …)` (`architecture.md` section 8.5). Until the group's promise settles, the pane holds back the writer's input (key presses, paste, drop and composition start are ignored, and the pane shows no change); in practice this lasts as long as loading the unmounted scenes the selection touches.
 
 ## Contracts consumed
 
@@ -52,7 +52,7 @@ Browser tests in Chromium and WebKit. Criteria 1 to 8 repeat the checks Spike A'
 5. Shift+Down repeated from one scene into the next extends the selection across the boundary; Shift+Up shrinks it back.
 6. Copying a cross-scene selection puts on the clipboard plain text equal to the text computed from the stored documents. Select All twice then Copy yields the whole manuscript, 1.7 million characters on the fixture.
 7. Typing a character over a selection spanning three scenes leaves the first scene ending with that character, the middle scene empty, and the third scene starting after the selection's end; all three scenes still exist.
-8. One Undo after criterion 7 restores all three scenes; one Redo applies the change again.
+8. One Undo after criterion 7 restores all three scenes; one Redo applies the change again. The same holds when the middle scenes were not mounted, so the change had to wait for them to load.
 9. Toggling bold on a cross-scene selection marks the selected text in every scene it touches, including a scene that is not mounted.
 10. Copying text that carries an `ai` provenance mark (set up by the test) and pasting it into another scene yields text with the same mark and generation id. Pasting the same words from a plain-text clipboard yields unmarked text.
 11. Dragging a selection to the bottom edge scrolls the view and keeps extending the selection into scenes that mount during the drag.
@@ -73,7 +73,7 @@ Browser tests in Chromium and WebKit. Criteria 1 to 8 repeat the checks Spike A'
 
 ## Out of scope
 
-Custom selection handles on touch. Dragging selected text to move it across scenes (inside one scene the browser's behaviour stays). Joining scenes by deleting across a boundary. Block commands on a cross-scene selection. Find and replace.
+Custom selection handles on touch. Dragging selected text to move it across scenes (inside one scene the browser's behaviour stays). Joining scenes by deleting across a boundary. Block commands on a cross-scene selection. Find and replace (package 18).
 
 ## Dependencies
 

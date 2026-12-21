@@ -42,7 +42,7 @@ export type EditorEvent =
 `GoOptions` is defined in package 01.
 
 - `jumpTo` scrolls the scene's slot into view, mounts it holding its top edge still, places the caret at the offset (or selects the range), and resolves after the frame in which the caret is painted. With `focus: false` it scrolls and selects without taking focus.
-- `run` applies the command to the selection inside one scene and returns whether it applied. Commands on a cross-scene selection are package 07.
+- `run` applies the command to the selection inside one scene and returns whether it applied. The block commands run the profile's `BlockCommand` of the matching kind (`setParagraph` is `paragraph`, `setHeading1` to `setHeading3` are `heading1` to `heading3`, `toggleBlockquote` is `blockquote`, `insertSceneBreak` is `scene_break`; `architecture.md` section 4.1), and `formatState().block` comes from their `isActive`. Commands on a cross-scene selection are package 07.
 - `setDecorations` as in section 8.4.
 - The pane subscribes to `navigator.onGo` and calls `jumpTo`; it calls `navigator.report` when its caret moves, at most every 250 ms.
 - The pane re-reads `ProjectStore.manuscript()` when the store's version changes and adds, removes and reorders slots without disturbing mounted scenes that did not move.
@@ -102,17 +102,17 @@ Browser tests run in Chromium and WebKit on the fixture unless noted.
 
 ## Performance budgets
 
-All on the fixture, added to `tests/perf/`, under the rules of `architecture.md` section 13 (Chromium at four times CPU slowdown and WebKit unthrottled, both held to the phone budget).
+All on the fixture, added to `tests/perf/`, under the rules of `architecture.md` section 13: Chromium at four times CPU slowdown and WebKit unthrottled, both held to the phone budget; WebKit at device pixel ratio 1; frame-length budgets in Chromium only. Spike A's WebKit figures at pixel ratio 2 (a keystroke 99th percentile of 97 ms, scroll frames of about 100 ms in every variant including the static one) came from software painting on the test host, and fell to an 18 ms 99th percentile at pixel ratio 1.
 
 | Budget | Threshold | How measured | Spike A, for comparison |
 |---|---|---|---|
 | Open project to an editable cursor at the last position, cold | at most 1.5 s | new browser context; navigation start to the frame with a focused caret in the middle scene | 0.79 s at four times slowdown, without storage |
 | Same, desktop | at most 800 ms | Chromium unthrottled | 0.23 s |
-| Keystroke latency in a 500-word scene, 95th and 99th percentile | at most 32 ms and 100 ms | 500 keys through the browser's key event path, 80 ms apart; from the key event's timestamp to the first frame after the editor applied it | 24 ms and 37 ms |
+| Keystroke latency in a 500-word scene, 95th and 99th percentile | at most 32 ms and 100 ms | 500 keys through the browser's key event path, 80 ms apart; from the key event's timestamp to the first frame after the editor applied it | Chromium 24 ms and 37 ms at four times slowdown; WebKit 17 and 18 ms at pixel ratio 1 |
 | Keystroke latency in the 10,000-word scene | at most 32 ms and 100 ms, Chromium unthrottled and WebKit | same | 8 ms unthrottled; 44 ms at four times slowdown, the known exception |
-| Jump to any scene | at most 200 ms | `jumpTo` call to the frame with the caret; first, middle, last, the 10,000-word scene, five never-visited scenes | at most 107 ms |
+| Jump to any scene | at most 200 ms | `jumpTo` call to the frame with the caret; first, middle, last, the 10,000-word scene, five never-visited scenes | at most 107 ms at four times slowdown; 130 ms in WebKit |
 | Scroll position shift when scenes mount or unmount | at most 1 px | a visible paragraph tracked every frame through a slow scroll, a scripted fling, and in Chromium real touch flicks | 0.00 px |
-| No blank viewport longer than 100 ms in a fling | longest frame at most 100 ms, Chromium unthrottled and WebKit; no slot intersecting the viewport stays unmounted for more than 100 ms | frame times and a per-frame check of the viewport's slots | one 200 ms frame at four times slowdown |
+| No blank viewport longer than 100 ms in a fling | longest frame at most 100 ms, Chromium unthrottled; in both engines, no slot intersecting the viewport stays unmounted for more than 100 ms | frame times (Chromium) and a per-frame check of the viewport's slots (both) | Chromium 17 to 50 ms unthrottled, one 200 ms frame at four times slowdown; WebKit about 100 ms per scroll frame in every variant (host painting) |
 | JavaScript heap with the project open | at most 50 MB, Chromium | after a forced collection | 10 MB |
 
 The pull request records every figure. If the Yjs binding makes mounting measurably slower than Spike A's unbound editors, the mounting margin and the one-per-frame rule are the first things to tune.

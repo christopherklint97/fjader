@@ -25,6 +25,8 @@ The research found no product that combines Scrivener's organisation, Final Draf
 | Hosting model | Local-first. Optional self-hosted sync comes later. No accounts and no hosted service. | User, 2026-11-11 |
 | Order | Novels and prose get the polish first in phase 1; screenplays second. | User, 2026-11-11 |
 | Name | Fjäder; repository `fjader` | User |
+| Where the app runs for now | Self-hosted: a container image built in CI and published to the GitHub container registry, run on the owner's own server and reachable only on the owner's private network over HTTPS. Public hosting later, at a permanent address; work stored at the private address moves there by backup and restore. | User, 2026-12-21 |
+| Phase 1 decisions 2 to 6 | Keep building before the phone checks, which now gate a release to writers instead of merging; touch selection within one scene; find and replace added as package 18; split view kept, first to postpone; no full-text index. Details in `docs/specs/README.md`. | User, 2026-12-21 |
 
 ## 3. What the research says to copy
 
@@ -108,7 +110,7 @@ Changes from the proposed table, each from a spike finding:
 
 - The heap limit of 150 MB did not discriminate: every editor variant stayed under 10 MB (Spike A). It is now a 50 MB guard, and the memory question that matters on a phone, whether the app survives being backgrounded, is a manual check.
 - Keystroke latency now says where the clock starts and stops. On a 60 Hz screen up to one refresh interval of the 32 ms is waiting for the frame (Spike A).
-- Storage budgets (tree, document load, write batch, snapshot, restore) are the thresholds Spike B tested and passed. A document's change log is folded into its stored state at 200 changes or 32 KB, which is what keeps loading inside 50 ms.
+- Storage budgets (tree, document load, write batch, snapshot, restore) are the thresholds Spike B tested and passed. Spike B measured loading with 100 logged changes (2 to 15 ms) and 500 (up to 75 ms in WebKit), not 200; 200 is the compaction threshold, chosen between the two. A document's change log is folded into its stored state at 200 changes or 32 KB, which is what keeps loading inside 50 ms.
 - Restore for a 10,000-word scene is allowed 250 ms: restoring as a new change, which undo and sync need, took 78 to 182 ms in Spike B.
 - One known miss: typing in a 10,000-word scene at four times CPU slowdown had a 95th percentile of 44 ms (Spike A). Four times slowdown of the test host is slower than the target phones, so the budget stands and the phone check decides.
 
@@ -118,7 +120,7 @@ Moving quickly through a large project is a stated requirement. Phase 1 includes
 
 - Quick open (one shortcut, one button on phones) over scenes and chapters. Characters and locations join it when the story bible is built.
 - A tree sidebar with drag-to-reorder; on phones, a bottom sheet.
-- Project-wide search with phrase and regex modes, and in-app find that works across scenes that are not on screen. Browser find sees only mounted text (3,832 of 300,000 words in Spike A's check), so the app handles the find shortcut itself [tech] §2.
+- Project-wide search with phrase and regex modes, and in-app find that works across scenes that are not on screen. Replace and replace all from the find bar (decided 2026-12-21). Browser find sees only mounted text (3,832 of 300,000 words in Spike A's check), so the app handles the find shortcut itself [tech] §2.
 - Bookmarks, and back and forward through recent positions. Go-to-page for scripts comes with the screenplay profile in phase 2.
 - Split view on wide screens (Scrivener allows up to four editors [prose]; start with two).
 
@@ -213,7 +215,7 @@ No one-click chapter generation.
 ## 10. Phases
 
 0. **Spikes.** Prove the risky parts before building. See `docs/spikes/README.md`. The automated parts are done; the outcomes and the checks still open on real devices are in section 13.
-1. **Write, prose first.** Project tree, prose editor, composite view, navigation and search (section 7), snapshots, word targets, focus mode, offline PWA, backup file, DOCX manuscript export, DOCX/Markdown/text import. Specified as 18 work packages in `docs/specs/`.
+1. **Write, prose first.** Project tree, prose editor, composite view, navigation, search and replace (section 7), snapshots, word targets, focus mode, offline PWA, backup file, DOCX manuscript export, DOCX/Markdown/text import. Specified as 19 work packages (00 to 18) in `docs/specs/`. The phone checks of section 13 gate the first release to writers, not the merging of packages.
 2. **Write, scripts.** Screenplay profile, Tab and Enter element cycling, touch element bar, character and location autocomplete, live pagination, PDF, FDX, Fountain.
 3. **AI.** Everything in section 9.
 4. **Publish.** EPUB, print PDF, more script layouts, cards and outline views, story structure templates.
@@ -234,9 +236,9 @@ No one-click chapter generation.
 
 ## 12. Repository rules
 
-- **CI.** All checks and image builds run in GitHub Actions: lint, typecheck and tests on PRs; cheap jobs gate expensive ones; superseded runs are cancelled; docs-only changes skip CI; dependency caches are keyed on lockfiles; visual regression runs weekly on main only. A public repository gets one `main` ruleset: no deletion or force pushes, PRs required, squash only, required checks.
+- **CI.** All checks and image builds run in GitHub Actions: lint, typecheck and tests on PRs; cheap jobs gate expensive ones; superseded runs are cancelled; docs-only changes skip CI; dependency caches are keyed on lockfiles. A push to main builds the app and its container image only and does not rerun the suites the PR passed. Visual regression, if added, runs weekly on main only. A public repository gets one `main` ruleset: no deletion or force pushes, PRs required, squash only, required checks.
 - **Secrets.** None are committed. The app itself needs none; the writer's OpenRouter key lives only on their device.
-- **Hosting.** The built app is static files and needs no special response headers (Spike B). Where it is hosted, and at which permanent address, is an open decision recorded in `docs/specs/README.md`.
+- **Hosting.** The built app is static files and needs no special response headers (Spike B). For now it runs as a container on the owner's server, on the private network only (section 2; `docs/specs/17-deploy.md`). The repository stays host-agnostic: `docs/hosting.md` says how to run it anywhere.
 
 ## 13. Spike outcomes
 
@@ -246,7 +248,7 @@ The three spikes of phase 0 have run. Their findings are in `docs/spikes/results
 
 | Spike | Decision | The numbers that decided it |
 |---|---|---|
-| A, editing at scale | One ProseMirror editor per scene, with only the scenes within two viewport heights mounted. | A single editor for the whole project: keystroke 95th percentile 32 to 34 ms unthrottled and 157 to 182 ms at four times CPU slowdown in Chromium, against a 32 ms budget, and 3.1 s to open at four times slowdown. A single editor with `content-visibility`: passed in Chromium, but in WebKit typed text landed in the wrong chapter and the page jumped 28 px. Per-scene editors: 7 to 8 ms keystrokes, 0.23 s to open, jumps in at most 27 ms, 0.00 px scroll shift, 840 DOM elements instead of 6,861. |
+| A, editing at scale | One ProseMirror editor per scene, with only the scenes within two viewport heights mounted. | A single editor for the whole project: keystroke 95th percentile 32 to 34 ms unthrottled and 157 to 182 ms at four times CPU slowdown in Chromium, against a 32 ms budget, and 3.1 s to open at four times slowdown. A single editor with `content-visibility`: passed in Chromium, but in WebKit typed text landed in the wrong chapter and the page jumped 28 px. Per-scene editors: 7 to 8 ms keystrokes, 0.23 s to open, jumps in at most 27 ms in Chromium (130 ms in WebKit, 107 ms at four times slowdown), 0.00 px scroll shift, 840 DOM elements instead of 6,861. |
 | B, storage | The official SQLite WASM build with `opfs-sahpool`, write-ahead logging, one Web Lock per project; one Yjs document per scene; changes written in 250 ms batches and flushed when the page is hidden; a scene's change log folded into its state at 200 changes or 32 KB. | Write batch 95th percentile 2.1 ms (Chromium) and 1 ms (WebKit) against 20 ms; tree loaded 223 and 263 ms after starting the worker against 300 ms; 128 kills with no corruption and at most 300 ms of typing lost against 1 s. The two storage layers that need cross-origin isolation headers failed (write batches of 111 and 155 ms), so no such headers are needed. A whole-project substring scan took 7 to 25 ms, which is why phase 1 has no full-text index. |
 | C, screenplay pagination | One TypeScript line-counting paginator in a Worker feeds the editor and a PDFKit writer, starting from the spike's `fd` rule set. | Same page counts as Final Draft 8 on three public scripts (4, 20 and 120 pages), 115 of 120 pages identical on the longest; PDF pages identical to the screen on every page tested; 1.5 to 3 ms in the worker per edit at 120 pages against 100 ms. |
 
@@ -259,7 +261,7 @@ The three spikes of phase 0 have run. Their findings are in `docs/spikes/results
 
 ### Open risks
 
-1. **No real phone has been tested.** The pass thresholds are defined on phones, and the three phone checklists in the findings have not been run. Unknown until they are: typing with an on-screen keyboard, autocorrect, dictation and composition; whether correcting the scroll position stops iOS momentum scrolling; selection handles at a scene boundary; the keyboard's effect on the layout; storage speed, kills, long suspension, eviction and `persist()` on iOS and Android; PDF export memory on phones. `docs/specs/architecture.md` section 17 isolates each of these in one module and says what changes if a check fails.
+1. **No real phone has been tested.** The pass thresholds are defined on phones, and the three phone checklists in the findings have not been run. The owner decided to keep building; the checklists gate the first release to writers. Unknown until they are: typing with an on-screen keyboard, autocorrect, dictation and composition; whether correcting the scroll position stops iOS momentum scrolling; selection handles at a scene boundary; the keyboard's effect on the layout; storage speed, kills, long suspension, eviction and `persist()` on iOS and Android; PDF export memory on phones. `docs/specs/architecture.md` section 17 isolates each of these in one module and says what changes if a check fails.
 2. **The Final Draft comparison is against version 8 exports only** (PDFs published in 2012). Whether current Final Draft uses the same character pitch and the same `(MORE)` and parenthetical rules is unknown, and the rules were fitted on the same three scripts they were measured on. This must be closed before phase 2, and does not affect phase 1.
 3. **The editor and Yjs have not been measured together.** Spike A used editors without Yjs; Spike B used Yjs without editors. The first phase 1 editor package measures the combination against the budgets.
 4. **Very long scenes.** Typing in a 10,000-word scene missed the budget at four times CPU slowdown (44 ms). If phones show it, the remedy is to cap how much of a long scene one editor holds.
