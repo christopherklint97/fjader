@@ -26,8 +26,11 @@ The production build bundles these npm packages (the runtime dependencies in `pa
 | y-prosemirror, y-protocols, lib0 | MIT | Copyright (c) 2019 Kevin Jahns |
 | isomorphic.js | MIT | Copyright (c) 2020 Kevin Jahns |
 | fractional-indexing | CC0-1.0 | dedicated to the public domain by its author |
+| @sqlite.org/sqlite-wasm (the SQLite library compiled to WebAssembly, with its JavaScript API) | SQLite: public domain; the npm packaging: Apache-2.0 | SQLite is dedicated to the public domain by its authors; the packaging is by the SQLite project and Thomas Steiner |
 
 The MIT licence text below applies to every MIT package in this table, with the copyright lines given here.
+
+The Apache License 2.0, which covers the packaging of `@sqlite.org/sqlite-wasm`, is at https://www.apache.org/licenses/LICENSE-2.0.
 
 ## Bundled fonts
 

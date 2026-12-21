@@ -140,8 +140,19 @@ function isFile(file: string): boolean {
 	return statOf(file)?.isFile() ?? false
 }
 
-export function createHandler(dir: string): (request: Request) => Promise<Response> {
+/** The storage test harness build (docs/specs/03-storage-worker.md), served under /harness/
+ * when it exists beside the served directory. It is never part of dist/ or the image. */
+export const HARNESS_PREFIX = '/harness'
+
+export function createHandler(
+	dir: string,
+	harnessDir: string | null = path.join(path.dirname(path.resolve(dir)), 'dist-harness'),
+): (request: Request) => Promise<Response> {
 	const root = realpathSync(path.resolve(dir))
+	const harness =
+		harnessDir !== null && (statOf(harnessDir)?.isDirectory() ?? false)
+			? createHandler(harnessDir, null)
+			: null
 	const headerFile = path.join(root, '_headers')
 	const rules = isFile(headerFile) ? parseHeaderRules(readFileSync(headerFile, 'utf8')) : []
 	/** Compressed bodies by file, valid while the file's size and modification time match. */
@@ -213,6 +224,11 @@ export function createHandler(dir: string): (request: Request) => Promise<Respon
 			})
 		}
 		const { pathname } = new URL(request.url)
+		if (harness && pathname.startsWith(`${HARNESS_PREFIX}/`)) {
+			const url = new URL(request.url)
+			url.pathname = pathname.slice(HARNESS_PREFIX.length)
+			return harness(new Request(url, request))
+		}
 
 		if (pathname === '/healthz') {
 			const index = path.join(root, 'index.html')

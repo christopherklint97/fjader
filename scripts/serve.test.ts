@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { acceptsGzip, buildIdOf, headersFor, parseHeaderRules, serve } from './serve'
+import { acceptsGzip, buildIdOf, createHandler, headersFor, parseHeaderRules, serve } from './serve'
 
 const HEADERS = `# test rules
 /assets/*
@@ -37,6 +37,9 @@ beforeAll(() => {
 	writeFileSync(path.join(dist, 'assets', 'sqlite3.wasm'), new Uint8Array([0, 97, 115, 109]))
 	writeFileSync(path.join(dist, '_headers'), HEADERS)
 	symlinkSync(path.join(base, 'package.json'), path.join(dist, 'escape.json'))
+	// The storage test harness, built beside dist/.
+	mkdirSync(path.join(base, 'dist-harness'))
+	writeFileSync(path.join(base, 'dist-harness', 'storage.html'), '<p>harness</p>')
 	server = serve(dist, 0)
 	origin = `http://localhost:${server.port}`
 })
@@ -250,4 +253,26 @@ test('buildIdOf reads the meta tag in either attribute order', () => {
 		'y',
 	)
 	expect(buildIdOf('<html></html>')).toBeNull()
+})
+
+describe('harness', () => {
+	test('serves dist-harness/ under /harness/ when it exists', async () => {
+		const res = await fetch(`${origin}/harness/storage.html`)
+		expect(res.status).toBe(200)
+		expect(await res.text()).toBe('<p>harness</p>')
+		expect((await fetch(`${origin}/harness/missing.html`)).status).toBe(404)
+		expect((await fetch(`${origin}/storage.html`)).status).toBe(404)
+		expect(await rawGet('/harness/../package.json')).toStartWith('HTTP/1.1 404')
+		expect(await rawGet('/harness/%2e%2e/dist/index.html')).toStartWith('HTTP/1.1 404')
+	})
+
+	test('serves no harness when the directory is missing', async () => {
+		const other = mkdtempSync(path.join(tmpdir(), 'fjader-serve-'))
+		mkdirSync(path.join(other, 'dist'))
+		writeFileSync(path.join(other, 'dist', 'index.html'), '<p>app</p>')
+		const handler = createHandler(path.join(other, 'dist'))
+		const res = await handler(new Request('http://localhost/harness/storage.html'))
+		expect(res.status).toBe(404)
+		rmSync(other, { recursive: true, force: true })
+	})
 })

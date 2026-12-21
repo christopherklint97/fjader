@@ -23,7 +23,13 @@ export default defineConfig({
 	plugins: [react(), buildIdMeta()],
 	define: {
 		__BUILD_ID__: JSON.stringify(buildId),
+		// The storage worker's test hooks exist only in the harness build (vite.harness.config.ts).
+		__FJADER_HARNESS__: 'false',
 	},
+	// The storage worker is a module worker; the SQLite package must not be pre-bundled, or its
+	// WASM file is not found (architecture.md section 6.2).
+	worker: { format: 'es' },
+	optimizeDeps: { exclude: ['@sqlite.org/sqlite-wasm'] },
 	build: {
 		target: 'es2022',
 		outDir: 'dist',

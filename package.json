@@ -10,6 +10,7 @@
 		"build": "vite build && bun scripts/build-sw.ts",
 		"build:second": "vite build --outDir dist-b && bun scripts/build-sw.ts dist-b",
 		"icons": "bun scripts/make-icons.ts",
+		"build:harness": "vite build --config vite.harness.config.ts && bun tests/perf/fixture.ts dist-harness/fixture.fjader",
 		"preview": "bun scripts/serve.ts dist",
 		"lint": "biome check --error-on-warnings .",
 		"check:imports": "bun scripts/check-imports.ts",
@@ -20,6 +21,7 @@
 		"test:perf": "playwright test --project=perf-chromium --project=perf-webkit --workers=1"
 	},
 	"dependencies": {
+		"@sqlite.org/sqlite-wasm": "3.54.1-build1",
 		"fractional-indexing": "4.0.0",
 		"prosemirror-commands": "1.7.2",
 		"prosemirror-keymap": "1.2.3",

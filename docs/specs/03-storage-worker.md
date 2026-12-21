@@ -16,7 +16,7 @@ None directly. Through package 04 the writer sees that text survives closing the
 
 ```ts
 export function listProjects(): Promise<ProjectInfo[]>           // reads projects/*/info.json, newest first
-export function deleteProject(id: ProjectId): Promise<void>      // takes the project's Web Lock, removes the directory
+export function deleteProject(id: ProjectId): Promise<void>      // takes the project's Web Locks (client and project), removes the directory
 export function newProjectId(): ProjectId
 ```
 
