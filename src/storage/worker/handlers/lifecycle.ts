@@ -6,7 +6,7 @@ import { prose } from '../../../model/prose'
 import type { NewProject, ProjectId, ProjectMeta } from '../../../model/types'
 import type { StorageEvent } from '../../protocol'
 import type { WorkerOptions } from '../context'
-import { applyPragmas, type Db, hasSqliteHeader, scalar } from '../db'
+import { applyPragmas, type Db, hasSqliteHeader, PRAGMAS, scalar } from '../db'
 import type { WorkerEnv } from '../env'
 import { failure, StorageFailure, toStorageError } from '../errors'
 import { readInfo } from '../info'
@@ -70,6 +70,9 @@ export async function openProject(
 		made ||= mode === 'create'
 		db = await env.openDatabase(p.projectId)
 		const opened = db
+		// The storage layer has no shared memory, so a database in WAL mode can be read only in
+		// exclusive locking mode: set it before the first read. It writes nothing to the file.
+		await opened.all(PRAGMAS[0] as string)
 
 		// Nothing writes to the file before its version is known to be one this build can open.
 		if (mode === 'import') await checkBackup(opened)

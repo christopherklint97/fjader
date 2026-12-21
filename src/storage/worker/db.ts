@@ -77,7 +77,8 @@ export function toDb(raw: RawDb): Db {
 }
 
 /** Pragmas set on every open (architecture.md section 6.2). `foreign_keys` is also switched
- * by the migration runner. */
+ * by the migration runner. Locking mode comes first: lifecycle.ts sets it alone before the
+ * first read. */
 export const PRAGMAS = [
 	'PRAGMA locking_mode=exclusive',
 	'PRAGMA journal_mode=wal',
