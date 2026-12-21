@@ -148,3 +148,5 @@ No real phone has been tested. Automated tests in desktop browsers do not close 
 | Saving a backup and an exported file from an installed iPhone app | package 13 | a release to writers |
 | The update flow on an installed iPhone app | package 17, criterion 7 | a release to writers |
 | Final Draft page counts against the current version (the comparison so far is against Final Draft 8 exports from 2012) | `docs/spikes/results/C.md`, section 9 | starting Phase 2; it does not affect Phase 1 |
+
+Throwaway line for a CI acceptance run.
