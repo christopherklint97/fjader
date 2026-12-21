@@ -319,7 +319,7 @@ test.describe('without a service worker', () => {
 	 * rejection is not handled, and its message is kept in sessionStorage for the report. */
 	const failChunk = (page: Page) =>
 		page.evaluate(() => {
-			addEventListener('unhandledrejection', (event) => {
+			window.addEventListener('unhandledrejection', (event) => {
 				sessionStorage.setItem('rejection', String(event.reason?.message ?? event.reason))
 			})
 			const url = new URL(`./assets/missing-chunk-${Date.now()}.js`, location.href).href
