@@ -315,18 +315,20 @@ test.describe('without a service worker', () => {
 		await expect.poll(loads).toBe(3)
 	})
 
-	/** Imports a chunk that does not exist from a module script, as the app's lazy code does. The
-	 * rejection is not handled, and its message is kept in sessionStorage for the report. */
+	/** Imports a chunk that does not exist the way a lazy import in a Vite build does: through
+	 * Vite's preload helper, which reports the failure as a `vite:preloadError` event on window
+	 * and rethrows it unless the event is cancelled (vite/dist/node/chunks/node.js,
+	 * handlePreloadError). Playwright's WebKit fires no unhandledrejection for the rethrown error,
+	 * so the event is what the recovery script relies on there. */
 	const failChunk = (page: Page) =>
 		page.evaluate(() => {
-			window.addEventListener('unhandledrejection', (event) => {
-				sessionStorage.setItem('rejection', String(event.reason?.message ?? event.reason))
-			})
 			const url = new URL(`./assets/missing-chunk-${Date.now()}.js`, location.href).href
-			const script = document.createElement('script')
-			script.type = 'module'
-			script.textContent = `import(${JSON.stringify(url)})`
-			document.head.append(script)
+			void import(/* @vite-ignore */ url).catch((error: unknown) => {
+				const event = new Event('vite:preloadError', { cancelable: true })
+				Object.assign(event, { payload: error })
+				window.dispatchEvent(event)
+				if (!event.defaultPrevented) throw error
+			})
 		})
 
 	test('10. a lazy chunk that fails to load reloads once, through the app, which saves first', async ({
@@ -349,12 +351,7 @@ test.describe('without a service worker', () => {
 			})
 		})
 		await failChunk(page)
-		try {
-			await expect.poll(loads).toBe(2)
-		} catch (error) {
-			const rejection = await page.evaluate(() => sessionStorage.getItem('rejection'))
-			throw new Error(`no reload; the rejection was: ${rejection}\n${error}`)
-		}
+		await expect.poll(loads).toBe(2)
 		await page.waitForLoadState('load')
 		await expect(page.getByRole('heading', { level: 2, name: 'Library' })).toBeVisible()
 		expect(await page.evaluate(() => sessionStorage.getItem('saved'))).toBe('yes')
