@@ -102,12 +102,12 @@ The PDFs the browser build wrote (stress-120, downloaded from the demo in Chromi
 
 ## 5. Timings
 
-Host: Raspberry Pi 5 (4 cores, 8 GB), arm64, hard CPU caps shared with other workloads. Playwright 1.64.1: Chromium 156 headless shell and WebKit 27.2 (WPE), production build served from 127.0.0.1, phone viewport 390 x 844. Scripts: our generated stress scripts, 120 and 501 pages in the `us-feature` profile (1,902 and 7,944 elements). Big Fish is not bundled into the demo (third-party text).
+Host: a small arm64 single-board computer (4 cores, 8 GB), hard CPU caps shared with other workloads. Playwright 1.64.1: Chromium 156 headless shell and WebKit 27.2 (WPE), production build served from 127.0.0.1, phone viewport 390 x 844. Scripts: our generated stress scripts, 120 and 501 pages in the `us-feature` profile (1,902 and 7,944 elements). Big Fish is not bundled into the demo (third-party text).
 
 How to read these:
 - **Chromium's CPU throttling does not reach Web Workers.** The 4x rows of the first table therefore show 1x worker speed (the worker numbers barely change). The second table runs the same paginator and PDF code on the main thread, where the 4x throttle applies; that is the 4x figure.
 - WebKit automation has no CPU throttle; WebKit rounds timers to whole milliseconds.
-- As spike A noted, one Pi 5 core is roughly a 2022 mid-range Android phone and slower than an iPhone 12 (recollection, not measured), so 1x here is near the budget's phone class and 4x is a pessimistic bound.
+- As spike A noted, one core of this host is roughly a 2022 mid-range Android phone and slower than an iPhone 12 (recollection, not measured), so 1x here is near the budget's phone class and 4x is a pessimistic bound.
 - "Input to next frame" is from the key event to the first frame after the input handler (`requestAnimationFrame` then a task), as in spike A. Typing is 33 characters at 80 ms intervals, into an element near the start, middle and end of the script.
 
 #### Worker, as the app runs it (Chromium throttling does not reach workers, so the 4x rows show 1x worker speed)
@@ -189,7 +189,7 @@ Threshold: within one page per 100 pages.
 
 ### Phones (not done)
 
-Open the demo on the phone over the tailnet, install it to the Home Screen (iPhone), then:
+Open the demo on the phone over the private network, install it to the Home Screen (iPhone), then:
 
 - [ ] Load "Stress script, ~120 pages", tap a line in the middle, type. Does the page count update without the typing stalling? Note "update" and "input→frame" in the status line.
 - [ ] Press PDF. Does it finish, does the app survive? Note the PDF time in the status line. Download it.
@@ -216,7 +216,7 @@ Adopt the approach: one TypeScript line-counting paginator, in a Worker, feeding
 From `spikes/c/`:
 
 - Install: `bun install --ignore-scripts` (Playwright uses the browsers already in the cache; nothing is downloaded).
-- Build: `bun run build`. Serve: `bun run serve` (127.0.0.1:4319).
+- Build: `bun run build`. Serve: `bun run serve` (a local port, printed on start).
 - Reference files: `./tools/fetch-refs.sh`; afterwriting PDFs: `AW=<unpacked afterwriting@1.17.3> ./tools/afterwriting-ref.sh` (container, no network).
 - Comparison: `bun run compare` (`--verbose` lists each differing break). Editor against PDF: `bun run tools/pdf-check.ts`. Final Draft check: `bun run tools/check-fd.ts <script> <pdf>`.
 - Tests: `bun run test`. Typecheck: `bun run typecheck`.

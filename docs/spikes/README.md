@@ -45,13 +45,13 @@ Options:
 
 | Option | Reach | Public? | Cost |
 |---|---|---|---|
-| 1. Tailscale Serve on a new HTTPS port, proxying the spike's local preview server | Any device on the tailnet | No | One command to add and one to remove. Each port is its own origin, so its storage is separate. |
+| 1. An HTTPS proxy on a private network (a mesh VPN's built-in serve feature, or a reverse proxy reachable only there), proxying the spike's local preview server on a new port | Devices on the private network | No | One command to add and one to remove. Each port is its own origin, so its storage is separate. |
 | 2. A new Cloudflare Tunnel hostname | Anyone | Yes, unless put behind Cloudflare Access | Root edit of the tunnel configuration, a DNS record, and a restart that briefly interrupts the hostnames already served. |
-| 3. Tailscale Funnel | Anyone | Yes | One command; exposes the host directly. |
+| 3. A mesh VPN's public funnel feature | Anyone | Yes | One command; exposes the host directly. |
 | 4. Static hosting from CI (for example GitHub Pages) | Anyone | Yes | Needs the GitHub repository. Cannot set the response headers that SQLite's `opfs` storage layer requires. |
 | 5. `localhost` on the build host | The host only | No | Desktop browsers only; no phone. |
 
-**Recommendation: option 1.** It gives a valid certificate and a secure context and exposes nothing publicly. The iPhone and the Android test phone must both be signed in to the tailnet.
+**Recommendation: option 1.** It gives a valid certificate and a secure context and exposes nothing publicly. The iPhone and the Android test phone must both be on the private network.
 
 Notes for whoever serves a spike:
 

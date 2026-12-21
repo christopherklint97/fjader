@@ -4,13 +4,13 @@ Spec: `docs/spikes/B-storage.md`. Code: `spikes/b/` (throwaway). Raw data: `spik
 
 ## Status
 
-- **Automated part: done.** Chromium and WebKit under Playwright on a Raspberry Pi 5.
+- **Automated part: done.** Chromium and WebKit under Playwright on a small arm64 host.
 - **Manual phone part: not run.** The pass thresholds are defined on real phones, so every verdict below is a first signal from a desktop-class host, not the result that counts. The checklist and the phone demo are ready (see "Manual phone checklist").
 - Yjs met every threshold, so Loro was not evaluated.
 
 ## Answer in short
 
-SQLite on OPFS in a worker, with one Yjs document per scene, is fast and survived every kill in the automated runs. Both candidate layers pass on the Pi. The two official layers that need cross-origin isolation headers fail on write latency and start-up time.
+SQLite on OPFS in a worker, with one Yjs document per scene, is fast and survived every kill in the automated runs. Both candidate layers pass on that host. The two official layers that need cross-origin isolation headers fail on write latency and start-up time.
 
 | Threshold (from `PLAN.md` §6) | official `opfs-sahpool` | wa-sqlite `OPFSCoopSyncVFS` | official `opfs` (needs headers) | official `opfs-wl` (needs headers) |
 |---|---|---|---|---|
@@ -48,7 +48,7 @@ Do not start phase 1 on this recommendation until the phone checklist below has 
 
 | | |
 |---|---|
-| Host | Raspberry Pi 5 Model B (4 × Cortex-A76, 8 GB), Debian 13 arm64, browser profiles on a USB SSD. A shared, capped host with other services running. |
+| Host | A small arm64 single-board computer (4 cores, 8 GB), Debian 13, browser profiles on an SSD. A shared, capped host with other services running. |
 | Chromium | HeadlessChrome 156.0.8078.4 (Playwright 1.64.1, build 1248), headless |
 | WebKit | Playwright's Linux WebKit build 2370 (reports Safari 27.2), headless. It installed cleanly on this host. **It is not Safari on iOS**: different storage back end, process model and kill behaviour. |
 | Build | Vite 8.3.8 production build, the same files that are on the phone demo host |
@@ -61,7 +61,7 @@ Sample sizes: 5-minute typing runs give about 1,000 write batches each; cold sta
 
 Noise: the host was not quiet. Each timed run records a fixed CPU workload ("calibration", normally 32 ms in Chromium, 15 ms in WebKit); runs where it rose are marked in the raw data. A first Chromium pass ran while another job loaded the host (load average 5) and is kept only as `*-run1-loaded-host.json`; it showed 17.7 ms p95 for `OPFSCoopSyncVFS` writes where the quiet runs show 6–8 ms. Maxima in every table are sensitive to this; medians and p95 are the figures to use.
 
-Commands, in `spikes/b/`: `npm install`, `npm run build`, `npm run serve` (serves the build at `/b/` without and at `/coi/b/` with the isolation headers, on `127.0.0.1:4173`). Automated runs: `sh test/run-chromium.sh`, `sh test/run-webkit.sh`, `node test/kill.mjs <browser> <plain|coi> <layers>`, `node test/tabs.mjs …`.
+Commands, in `spikes/b/`: `npm install`, `npm run build`, `npm run serve` (serves the build at `/b/` without and at `/coi/b/` with the isolation headers, on a local port). Automated runs: `sh test/run-chromium.sh`, `sh test/run-webkit.sh`, `node test/kill.mjs <browser> <plain|coi> <layers>`, `node test/tabs.mjs …`.
 
 ## Numbers
 
@@ -302,7 +302,7 @@ Download sizes of the storage code (gzip): official build 408 KB WASM; wa-sqlite
 
 ## Manual phone checklist
 
-The demo is the same build, on the tailnet demo host at `/b/` (no isolation headers) and `/coi/b/` (with them). Run it at `/b/`; `/coi/b/` is only needed to confirm the environment table. On the iPhone, add the page to the Home Screen first and run everything from the Home Screen icon; on Android, use Chrome.
+The demo is the same build, served over HTTPS on a private network at `/b/` (no isolation headers) and `/coi/b/` (with them). Run it at `/b/`; `/coi/b/` is only needed to confirm the environment table. On the iPhone, add the page to the Home Screen first and run everything from the Home Screen icon; on Android, use Chrome.
 
 The page shows the environment report at the top, a results table with PASS/FAIL per threshold, and a "Copy results as JSON" button. Paste that JSON into this file's follow-up.
 

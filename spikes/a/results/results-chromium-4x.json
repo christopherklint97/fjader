@@ -12,7 +12,7 @@
     "hasTouch": true
   },
   "host": {
-    "model": "Raspberry Pi 5 Model B Rev 1.1",
+    "model": "arm64 single-board computer",
     "cpus": 4,
     "arch": "arm64",
     "loadAverageStart": [

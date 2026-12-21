@@ -178,7 +178,7 @@
 [chromium plain coop] both typing: tab1 p95 42.09999990463257 max 335 errs 0; tab2 p95 43 max 130.39999961853027 errs 0; verify true/true; reads {"n":148,"median":1.8999996185302734,"p95":15.300000190734863,"max":50.19999980926514,"errors":0,"firstError":null}
 [chromium plain coop] web lock: waiting={"ready":false,"banner":"Another tab holds this database. Waiting for it to close (read-only until then)."} takeover 190 ms -> {"ok":true,"ms":2154,"lockWaitMs":1933} write {"changes":30,"storedEqualsLive":true}
 [chromium plain] sahpool/default FAILED page.evaluate: Target page, context or browser has been closed
-[chromium plain] sahpool/truncate FAILED page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:41741/b/?noprobe=1&nokill=1&vfs=sahpool&profile=truncate
+[chromium plain] sahpool/truncate FAILED page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:<port>/b/?noprobe=1&nokill=1&vfs=sahpool&profile=truncate
 Call log:
-  - navigating to "http://127.0.0.1:41741/b/?noprobe=1&nokill=1&vfs=sahpool&profile=truncate", waiting until "load"
+  - navigating to "http://127.0.0.1:<port>/b/?noprobe=1&nokill=1&vfs=sahpool&profile=truncate", waiting until "load"
 
