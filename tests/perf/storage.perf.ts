@@ -51,12 +51,13 @@ test('storage: worker start to tree loaded, cold', async ({ page, context }) => 
 })
 
 test('storage: scene loads and stored size', async ({ page }) => {
-	await importFixture(page)
+	await openHarness(page)
 	const result = await page.evaluate(
 		async ({ id, logged }) => {
 			const h = window.harness
 			const c = h.harnessClient()
-			await c.client.open({ projectId: id })
+			// Imported and kept open: closing would compact the logged scene's updates.
+			await c.client.open({ projectId: id, importFrom: await h.fixture() })
 			const scenes = (await c.client.loadTree()).filter(
 				(n) => n.kind === 'scene' && n.trashedAt === null,
 			)
