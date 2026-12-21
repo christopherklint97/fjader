@@ -9,11 +9,11 @@ describe('t', () => {
 	})
 
 	test('replaces {name} with params', () => {
-		expect(t('project.loading', { id: 'p1' })).toBe('Opening project p1…')
+		expect(t('library.restored', { title: 'Roman' })).toBe('Restored “Roman”')
 	})
 
 	test('leaves a placeholder without a param as it is', () => {
-		expect(t('project.loading', {})).toBe('Opening project {id}…')
+		expect(t('library.restored', {})).toBe('Restored “{title}”')
 	})
 
 	test('a missing key is a type error', () => {

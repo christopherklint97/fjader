@@ -85,6 +85,9 @@ Rules:
 - `SceneStore.drop(sceneIds)` (documents destroyed and held updates dropped, before a purge) and `destroy()`.
 - `Navigator.subscribe(listener)`: called after `goTo`, `back` and `forward`, so that back and forward buttons can follow `canGoBack` and `canGoForward`.
 - `createProject(storage, meta, options)` in `src/project/project.ts` builds the four stores over a storage client that is already open; `openProject` calls it, and unit tests call it with the memory client.
+- `openProject(id, create?, options?)`: the optional third argument takes the client to use, an `onLockWaiting` callback (for the second-tab notice) and an `AbortSignal` (leaving the screen while waiting for the lock closes the client).
+- `ui/Menu.tsx` (a menu behind a button, on the `popover` attribute) and `MenuItem`, which the project menu items of packages 13 and 14 render. `ui/Dialog.tsx` focuses an element marked `data-autofocus` when it opens.
+- `fjader.lastProject` is cleared when the writer leaves the project (back to the library, "Close project") or deletes it, so that only a project left open when the app was closed opens at the next start.
 
 **Screens and regions**, in `src/app/`:
 

@@ -207,6 +207,8 @@ describe('the write path', () => {
 		client.emitWriteError('invalid', first)
 		client.commit()
 		expect(project.scenes.saveProblem()).toEqual({ kind: 'invalid', sceneIds: [first] })
+		// The same object while unchanged, as React's useSyncExternalStore needs.
+		expect(project.scenes.saveProblem()).toBe(project.scenes.saveProblem())
 		client.emit({ type: 'stopped', error: { code: 'io', message: 'gone' } })
 		expect(project.scenes.saveProblem()).toEqual({ kind: 'stopped' })
 		expect(states).toEqual([

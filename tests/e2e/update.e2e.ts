@@ -119,7 +119,8 @@ test('3. "Update now" reloads onto B and leaves only B\'s cache', async ({
 	await page.getByRole('button', { name: 'Update now' }).click()
 	await expectDocumentOf(documents, server.b.id, page)
 	expect(documents.builds(page)).toEqual([server.a.id, server.b.id])
-	await expect(page.getByRole('heading', { level: 2, name: 'Project' })).toBeVisible()
+	// Still on the project screen (the project does not exist, so it shows why, with the way back).
+	await expect(page.getByRole('link', { name: 'Library' })).toBeVisible()
 	await expect.poll(() => cacheNames(page)).toEqual([`fjader-${server.b.id}`])
 })
 
