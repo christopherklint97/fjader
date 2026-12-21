@@ -25,7 +25,8 @@ LABEL org.opencontainers.image.licenses="AGPL-3.0-only" \
       org.opencontainers.image.title="fjader" \
       org.opencontainers.image.version="${FJADER_BUILD_ID}"
 WORKDIR /app
-COPY --from=build --chmod=0444 /app/scripts/serve.ts /app/scripts/check-deploy.ts ./scripts/
+# --chmod would also apply to the created scripts/ directory and make it untraversable.
+COPY --from=build /app/scripts/serve.ts /app/scripts/check-deploy.ts ./scripts/
 COPY --from=build /app/dist ./dist
 ENV NODE_ENV=production \
     PORT=8080 \
