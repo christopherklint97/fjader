@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { checkDeploy, INITIAL_TRANSFER_BUDGET } from './check-deploy'
+import { checkDeploy, INITIAL_TRANSFER_BUDGET, parseArgs } from './check-deploy'
 import { createHandler } from './serve'
 
 const HEADERS = `/assets/*
@@ -201,6 +201,15 @@ describe('check-deploy.ts', () => {
 		expect(result.failures).toEqual(['precache list: assets/gone-1234.js (404)'])
 	})
 
+	test('fails, not crashes, when precache.json is malformed', async () => {
+		const dist = makeDist('precache-bad', 'abc1234')
+		for (const content of ['{not json', '{"a":1}', '[1, 2]']) {
+			writeFileSync(path.join(dist, 'precache.json'), content)
+			const result = await checkDeploy({ url: start(dist), dist, buildId: 'abc1234' })
+			expect(result.failures).toEqual(['precache.json is not a list of URLs'])
+		}
+	})
+
 	test('fails when the initial files exceed the transfer budget', async () => {
 		// Random bytes do not compress (getRandomValues fills at most 64 KiB at a time).
 		const big = new Uint8Array(INITIAL_TRANSFER_BUDGET + 1)
@@ -237,5 +246,32 @@ describe('check-deploy.ts', () => {
 			dist: path.join(base, 'nothing'),
 		})
 		expect(result.failures[0]).toContain('index.html is missing')
+	})
+})
+
+describe('command line', () => {
+	test('reads the URL and options', () => {
+		expect(parseArgs(['https://a.example'])).toEqual({
+			url: 'https://a.example',
+			dist: 'dist',
+			buildId: undefined,
+		})
+		expect(parseArgs(['--build-id', 'abc1234', '--dist', 'out', 'https://a.example'])).toEqual({
+			url: 'https://a.example',
+			dist: 'out',
+			buildId: 'abc1234',
+		})
+	})
+
+	test('refuses an option without a value, an unknown option, and a missing URL', () => {
+		for (const args of [
+			['https://a.example', '--build-id'],
+			['--dist', '--build-id', 'x', 'https://a.example'],
+			['--dist=out', 'https://a.example'],
+			['https://a.example', 'https://b.example'],
+			[],
+		]) {
+			expect(typeof parseArgs(args), args.join(' ')).toBe('string')
+		}
 	})
 })

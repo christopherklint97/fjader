@@ -169,7 +169,10 @@ export async function checkDeploy({ url, dist, buildId }: CheckOptions): Promise
 	if (!existsSync(precacheFile)) {
 		skip('precache list: the build has none (package 02 adds it)')
 	} else {
-		const list = JSON.parse(readFileSync(precacheFile, 'utf8')) as unknown
+		let list: unknown = null
+		try {
+			list = JSON.parse(readFileSync(precacheFile, 'utf8'))
+		} catch {}
 		if (!Array.isArray(list) || !list.every((entry) => typeof entry === 'string')) {
 			fail('precache.json is not a list of URLs')
 		} else {
@@ -247,29 +250,40 @@ export async function checkDeploy({ url, dist, buildId }: CheckOptions): Promise
 	return { failures, lines }
 }
 
-if (import.meta.main) {
-	const args = process.argv.slice(2)
+const USAGE = 'usage: bun scripts/check-deploy.ts [--dist <dir>] [--build-id <id>] <url>'
+
+/** The command line, or an error message. */
+export function parseArgs(args: string[]): CheckOptions | string {
 	let dist = 'dist'
 	let buildId: string | undefined
 	let url: string | undefined
 	for (let i = 0; i < args.length; i++) {
-		const arg = args[i]
-		if (arg === '--dist') dist = args[++i] ?? dist
-		else if (arg === '--build-id') buildId = args[++i]
-		else if (arg?.startsWith('-')) {
-			console.error(`unknown option ${arg}`)
-			process.exit(2)
-		} else url = arg
+		const arg = args[i] ?? ''
+		if (arg === '--dist' || arg === '--build-id') {
+			const value = args[++i]
+			if (value === undefined || value === '' || value.startsWith('-')) {
+				return `${arg} needs a value\n${USAGE}`
+			}
+			if (arg === '--dist') dist = value
+			else buildId = value
+		} else if (arg.startsWith('-')) return `unknown option ${arg}\n${USAGE}`
+		else if (url !== undefined) return `more than one URL\n${USAGE}`
+		else url = arg
 	}
-	if (!url) {
-		console.error('usage: bun scripts/check-deploy.ts [--dist <dir>] [--build-id <id>] <url>')
+	return url === undefined ? USAGE : { url, dist, buildId }
+}
+
+if (import.meta.main) {
+	const options = parseArgs(process.argv.slice(2))
+	if (typeof options === 'string') {
+		console.error(options)
 		process.exit(2)
 	}
-	const { failures, lines } = await checkDeploy({ url, dist, buildId })
+	const { failures, lines } = await checkDeploy(options)
 	for (const line of lines) console.log(line)
 	if (failures.length > 0) {
-		console.error(`check-deploy: ${failures.length} check(s) failed for ${url}`)
+		console.error(`check-deploy: ${failures.length} check(s) failed for ${options.url}`)
 		process.exit(1)
 	}
-	console.log(`check-deploy: all checks passed for ${url}`)
+	console.log(`check-deploy: all checks passed for ${options.url}`)
 }

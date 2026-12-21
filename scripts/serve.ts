@@ -6,8 +6,9 @@
 // It answers a missing file with a real 404 (never the app shell), sends application/wasm for
 // .wasm, applies the rules in <dir>/_headers, never serves a path outside <dir>, and answers
 // GET /healthz with the build id read from <dir>/index.html. Text, JSON and WASM files are sent
-// gzip-compressed to clients that accept it; compressed bodies are kept in memory.
-import { readFileSync, realpathSync, type Stats, statSync } from 'node:fs'
+// gzip-compressed to clients that accept it; they are compressed once, at start, and kept in
+// memory.
+import { readdirSync, readFileSync, realpathSync, type Stats, statSync } from 'node:fs'
 import path from 'node:path'
 
 export interface HeaderRule {
@@ -162,6 +163,13 @@ export function createHandler(dir: string): (request: Request) => Promise<Respon
 		return body
 	}
 
+	// Compress the build once, before the first request. A file that changes later (only in
+	// development) is compressed again when it is next requested.
+	for (const relative of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
+		const file = path.join(root, relative)
+		if (COMPRESSIBLE.has(path.extname(file).toLowerCase()) && isFile(file)) gzipOf(file)
+	}
+
 	function notFound(): Response {
 		const page = path.join(root, '404.html')
 		const html = isFile(page)
@@ -209,10 +217,13 @@ export function createHandler(dir: string): (request: Request) => Promise<Respon
 		if (pathname === '/healthz') {
 			const index = path.join(root, 'index.html')
 			const buildId = isFile(index) ? buildIdOf(readFileSync(index, 'utf8')) : null
-			return Response.json(buildId ? { buildId } : { error: 'no build id in index.html' }, {
-				status: buildId ? 200 : 503,
-				headers: { 'Cache-Control': 'no-store' },
-			})
+			return Response.json(
+				buildId ? { ok: true, buildId } : { ok: false, error: 'no build id in index.html' },
+				{
+					status: buildId ? 200 : 503,
+					headers: { 'Cache-Control': 'no-store' },
+				},
+			)
 		}
 
 		const found = resolve(pathname)

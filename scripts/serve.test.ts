@@ -95,7 +95,7 @@ describe('serve.ts', () => {
 		const res = await fetch(`${origin}/healthz`)
 		expect(res.status).toBe(200)
 		expect(res.headers.get('cache-control')).toBe('no-store')
-		expect(await res.json()).toEqual({ buildId: 'abc1234' })
+		expect(await res.json()).toEqual({ ok: true, buildId: 'abc1234' })
 	})
 
 	test('never serves a path outside its directory', async () => {
@@ -198,6 +198,25 @@ describe('compression', () => {
 		} as RequestInit)
 		expect(tiny.headers.get('content-encoding')).toBeNull()
 		expect(await tiny.text()).toBe('console.log(1)')
+	})
+
+	test('compresses again a file that changed after start', async () => {
+		const file = path.join(base, 'dist', 'assets', 'later.json')
+		const get = async () =>
+			Bun.gunzipSync(
+				new Uint8Array(
+					await (
+						await fetch(`${origin}/assets/later.json`, {
+							headers: { 'Accept-Encoding': 'gzip' },
+							decompress: false,
+						} as RequestInit)
+					).arrayBuffer(),
+				),
+			)
+		writeFileSync(file, JSON.stringify({ v: 'first'.repeat(100) }))
+		expect(new TextDecoder().decode(await get())).toContain('first')
+		writeFileSync(file, JSON.stringify({ v: 'second'.repeat(100), more: true }))
+		expect(new TextDecoder().decode(await get())).toContain('second')
 	})
 
 	test('reads Accept-Encoding with q-values', () => {

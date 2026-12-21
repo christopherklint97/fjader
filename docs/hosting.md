@@ -49,12 +49,12 @@ install -m 600 .env.example .env          # then set FJADER_PORT and FJADER_URL
 docker pull ghcr.io/christopherklint97/fjader:sha-<commit>
 docker tag ghcr.io/christopherklint97/fjader:sha-<commit> fjader:latest
 docker compose up -d
-curl http://127.0.0.1:<FJADER_PORT>/healthz   # {"buildId":"<first 7 characters of the commit>"}
+curl http://127.0.0.1:<FJADER_PORT>/healthz   # {"ok":true,"buildId":"<first 7 characters of the commit>"}
 ```
 
 `compose.yaml` publishes the container on the host's loopback address only, at `FJADER_PORT`; point the reverse proxy at `http://127.0.0.1:<FJADER_PORT>`. The container runs as a non-root user with a read-only file system and small resource limits; it stores nothing.
 
-`scripts/deploy.sh` does the same for the checkout of `main` and checks the result: it waits for the image of the current commit, keeps the previous image as a rollback point, starts the new one, waits until `/healthz` reports the new build, and runs `scripts/check-deploy.ts` against `FJADER_URL`. If a check fails, it puts the previous image back. `./scripts/deploy.sh -h` lists its options; `./scripts/deploy.sh --rollback` returns to the previous image by hand.
+`scripts/deploy.sh` does the same for the checkout of `main` and checks the result: it waits for the image of the current commit, keeps the previous image as a rollback point, starts the new one, waits until `/healthz` reports the new build, and runs `scripts/check-deploy.ts` against `FJADER_URL`. If a check fails, it exits non-zero and prints the command that puts the previous image back (`./scripts/deploy.sh --rollback <tag>`); it does not roll back by itself. `./scripts/deploy.sh -h` lists its options; `./scripts/deploy.sh --rollback` returns to the newest rollback image.
 
 To check any deployment by hand (it needs the build being served, in `dist/` or given with `--dist`):
 

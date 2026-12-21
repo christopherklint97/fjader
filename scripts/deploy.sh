@@ -7,10 +7,11 @@
 #   ./scripts/deploy.sh --rollback [tag]   put a rollback image back (default: the newest)
 #
 # Steps: git pull → find ghcr.io/<owner>/fjader:sha-<HEAD> (CI publishes it for every app change
-# on main) → pull it → tag the running image fjader:rollback-deploy-<time> (the newest 5 are
-# kept) → tag the new one fjader:latest → docker compose up -d → wait for /healthz to report the
-# commit's build id → run scripts/check-deploy.ts from the image against FJADER_URL. If either
-# check fails, the previous image is put back and the script exits non-zero.
+# on main; after docs-only commits, the newest commit with an image) → pull it → tag the running
+# image fjader:rollback-deploy-<UTC time> (the newest 5 images are kept) → tag the new one
+# fjader:latest → docker compose up -d → wait for /healthz to report the commit's build id → run
+# scripts/check-deploy.ts from the image against FJADER_URL. If a check fails it prints the
+# rollback command and exits non-zero; it does not roll back by itself.
 # Settings: .env next to compose.yaml (FJADER_PORT, FJADER_URL; see .env.example).
 # One-time: `docker login ghcr.io` if the package is private. There is no database to snapshot:
 # writers' data lives only in their browsers.
@@ -25,6 +26,8 @@ NAME=fjader
 LOCAL=$NAME:latest
 CONTAINER=fjader
 KEEP_ROLLBACKS=5
+# How far back to look for an image when the newest commits changed only docs.
+IMAGE_LOOKBACK=15
 # Polling: CI image (80 x 15 s = 20 min), health (30 x 2 s = 60 s). Overridable for tests.
 CI_TRIES=${DEPLOY_CI_TRIES:-80} CI_INTERVAL=${DEPLOY_CI_INTERVAL:-15}
 HEALTH_TRIES=${DEPLOY_HEALTH_TRIES:-30} HEALTH_INTERVAL=${DEPLOY_HEALTH_INTERVAL:-2}
@@ -38,7 +41,7 @@ while [ $# -gt 0 ]; do
 		rollback=latest-rollback
 		case "${2:-}" in "" | -*) ;; *) rollback=$2; shift ;; esac
 		;;
-	-h | --help) sed -n '2,16p' "$0"; exit 0 ;;
+	-h | --help) sed -n '2,17p' "$0"; exit 0 ;;
 	*) echo "unknown option: $1" >&2; exit 2 ;;
 	esac
 	shift
@@ -52,14 +55,23 @@ die() { printf '\033[31mdeploy: %s\033[0m\n' "$*" >&2; exit 1; }
 [ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ] || die "run from the main checkout, not a worktree"
 [ -f .env ] || die ".env missing: not the production checkout? (install -m 600 .env.example .env)"
 
-# A value from .env (the environment wins), without running the file as a script.
+# A value from .env (the environment wins), without running the file as a script. Accepts an
+# `export ` prefix, quotes, and a trailing `# comment` after an unquoted value.
 env_value() {
-	local value
-	value=$(grep -E "^$1=" .env | tail -1 | cut -d= -f2-) || true
-	value=${value%\"}
-	value=${value#\"}
-	value=${value%\'}
-	value=${value#\'}
+	local line value
+	line=$(grep -E "^[[:space:]]*(export[[:space:]]+)?$1=" .env | tail -1) || true
+	value=${line#*=}
+	case "$value" in
+	\"*)
+		value=${value#\"}
+		value=${value%%\"*}
+		;;
+	\'*)
+		value=${value#\'}
+		value=${value%%\'*}
+		;;
+	*) value=$(printf '%s' "$value" | sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]+$//') ;;
+	esac
 	printf '%s' "$value"
 }
 FJADER_PORT=${FJADER_PORT:-$(env_value FJADER_PORT)}
@@ -69,10 +81,11 @@ HEALTH_URL=http://127.0.0.1:$FJADER_PORT/healthz
 
 # The build id an image serves (CI sets it as a label).
 build_id_of() { docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$1" 2>/dev/null || true; }
+published() { docker buildx imagetools inspect "$REPO:sha-$1" >/dev/null 2>&1; }
 
 health() { # expected build id (empty: any)
 	say "waiting for $HEALTH_URL${1:+ to report $1}"
-	local body
+	local body=""
 	for _ in $(seq 1 "$HEALTH_TRIES"); do
 		if body=$(curl -sf --max-time 3 "$HEALTH_URL" 2>/dev/null) &&
 			{ [ -z "$1" ] || grep -q "\"buildId\":\"$1\"" <<<"$body"; }; then
@@ -95,15 +108,10 @@ up() {
 # scripts/check-deploy.ts from the image (its own dist/), on the host's network so that it reaches
 # the address readers use.
 check_site() { # expected build id
-	local url=${FJADER_URL:-http://localhost:$FJADER_PORT}
+	local url=${FJADER_URL:-http://127.0.0.1:$FJADER_PORT}
 	say "checking $url"
 	docker run --rm --network host --read-only --cpus=0.5 --memory=256m --pids-limit=64 \
 		--entrypoint bun "$LOCAL" scripts/check-deploy.ts --build-id "$1" "$url"
-}
-
-switch_to() { # rollback tag
-	docker tag "$NAME:$1" "$LOCAL"
-	up && health "$(build_id_of "$LOCAL")"
 }
 
 if [ -n "$rollback" ]; then
@@ -114,7 +122,8 @@ if [ -n "$rollback" ]; then
 	rollback=${rollback#"$NAME":}
 	docker image inspect "$NAME:$rollback" >/dev/null 2>&1 || die "no image $NAME:$rollback"
 	say "rolling back to $NAME:$rollback"
-	switch_to "$rollback" || die "rollback is not healthy"
+	docker tag "$NAME:$rollback" "$LOCAL"
+	{ up && health "$(build_id_of "$LOCAL")"; } || die "rollback is not healthy"
 	printf '\033[32mrolled back to %s:%s\033[0m\n' "$NAME" "$rollback"
 	exit 0
 fi
@@ -125,35 +134,61 @@ if [ "$git_pull" = 1 ]; then
 	say "git pull"
 	git pull --ff-only -q
 fi
-sha=$(git rev-parse HEAD)
+head=$(git rev-parse HEAD)
+sha=$head
+
+# A commit that changed only docs has no image. Then deploy the newest commit that has one, if
+# everything after it is docs only (the same rule as CI's plan step).
+if ! published "$sha"; then
+	newest=""
+	for c in $(git rev-list --max-count="$IMAGE_LOOKBACK" "$head" | tail -n +2); do
+		if published "$c"; then newest=$c; break; fi
+	done
+	if [ -n "$newest" ] && EVENT=push BEFORE=$newest SHA=$head GITHUB_OUTPUT='' GITHUB_STEP_SUMMARY='' \
+		scripts/ci-plan.sh | grep -q '^code=false'; then
+		say "${head:0:7} changed only docs; its newest image is ${newest:0:7}"
+		sha=$newest
+	elif [ "$wait_ci" = 0 ]; then
+		echo "No image for ${head:0:7} yet. CI is still running or failed, or you are not logged in to ghcr.io:"
+		gh run list --workflow ci.yml --commit "$head" --limit 1 2>/dev/null || true
+		die "retry with --wait, or check the run above"
+	else
+		say "waiting for CI to publish $REPO:sha-$head"
+		for i in $(seq 1 "$CI_TRIES"); do
+			published "$head" && break
+			[ "$i" = "$CI_TRIES" ] && die "timed out waiting for $REPO:sha-$head"
+			sleep "$CI_INTERVAL"
+		done
+	fi
+fi
 build_id=${sha:0:7}
 remote="$REPO:sha-$sha"
-say "deploying $(git log -1 --format='%h %s')"
 
-if ! docker buildx imagetools inspect "$remote" >/dev/null 2>&1; then
-	if [ "$wait_ci" = 0 ]; then
-		echo "No image for $build_id yet. CI is still running or failed, the commit changed only docs, or you are not logged in to ghcr.io:"
-		gh run list --workflow ci.yml --commit "$sha" --limit 1 2>/dev/null || true
-		die "retry with --wait, or check the run above"
-	fi
-	say "waiting for CI to publish $remote"
-	for i in $(seq 1 "$CI_TRIES"); do
-		docker buildx imagetools inspect "$remote" >/dev/null 2>&1 && break
-		[ "$i" = "$CI_TRIES" ] && die "timed out waiting for $remote"
-		sleep "$CI_INTERVAL"
-	done
+running=$(docker inspect -f '{{.Image}}' "$CONTAINER" 2>/dev/null || true)
+is_running=$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || echo false)
+if [ -n "$running" ] && [ "$is_running" = true ] && [ "$(build_id_of "$running")" = "$build_id" ]; then
+	printf '\033[32malready running %s\033[0m\n' "$build_id"
+	exit 0
 fi
+say "deploying $(git log -1 --format='%h %s' "$sha")"
 
 say "pull"
 docker pull -q "$remote"
 
-running=$(docker inspect -f '{{.Image}}' "$CONTAINER" 2>/dev/null || true)
-stamp=$(date +%Y%m%d-%H%M%S)
+# One rollback tag per image: reuse the tag the running image already has.
+rollback_tag=""
 if [ -n "$running" ]; then
-	say "rollback tag $NAME:rollback-deploy-$stamp"
-	docker tag "$running" "$NAME:rollback-deploy-$stamp"
-	docker image ls "$NAME" --format '{{.Tag}}' | grep '^rollback-deploy-' | sort -r |
-		tail -n +$((KEEP_ROLLBACKS + 1)) | sed "s/^/$NAME:/" | xargs -r docker image rm -f >/dev/null || true
+	rollback_tag=$(docker image ls "$NAME" --no-trunc --format '{{.Tag}} {{.ID}}' |
+		awk -v id="$running" '$1 ~ /^rollback-deploy-/ && $2 == id { print $1 }' | sort -r | head -1)
+	if [ -z "$rollback_tag" ]; then
+		rollback_tag=rollback-deploy-$(date -u +%Y%m%d-%H%M%S)
+		docker tag "$running" "$NAME:$rollback_tag"
+	fi
+	say "rollback tag $NAME:$rollback_tag"
+	# Keep the rollback tags of the newest five distinct images.
+	docker image ls "$NAME" --no-trunc --format '{{.Tag}} {{.ID}}' | grep '^rollback-deploy-' | sort -r |
+		awk -v keep="$KEEP_ROLLBACKS" '!($2 in seen) { seen[$2] = 1; n++ } n > keep { print $1 }' |
+		sed "s/^/$NAME:/" | xargs -r docker image rm -f >/dev/null || true
 fi
 
 docker tag "$remote" "$LOCAL"
@@ -161,15 +196,14 @@ docker image rm "$remote" >/dev/null # untag only; the image stays as $LOCAL
 say "docker compose up -d"
 
 if up && health "$build_id" && check_site "$build_id"; then
-	printf '\033[32mdeployed %s\033[0m\n' "$(git log -1 --format='%h %s')"
-	if [ -n "$running" ]; then echo "rollback: ./scripts/deploy.sh --rollback rollback-deploy-$stamp"; fi
+	printf '\033[32mdeployed %s\033[0m\n' "$(git log -1 --format='%h %s' "$sha")"
+	if [ -n "$rollback_tag" ]; then echo "rollback: ./scripts/deploy.sh --rollback $rollback_tag"; fi
 	exit 0
 fi
 
-[ -n "$running" ] || die "the new container failed its checks, and there was no earlier image to roll back to"
-say "deploy of $build_id failed: rolling back to $NAME:rollback-deploy-$stamp"
-if switch_to "rollback-deploy-$stamp"; then
-	die "deploy of $build_id failed its checks; rolled back to $NAME:rollback-deploy-$stamp"
+# No automatic rollback: the caller (a person, or the host's automatic deploy) runs the command.
+if [ -n "$rollback_tag" ]; then
+	echo "rollback: ./scripts/deploy.sh --rollback $rollback_tag"
+	echo "rollback: ./scripts/deploy.sh --rollback $rollback_tag" >&2
 fi
-echo "rollback: ./scripts/deploy.sh --rollback rollback-deploy-$stamp" >&2
-die "deploy of $build_id failed its checks, and the rollback is not healthy either"
+die "the new container failed its checks${rollback_tag:+; roll back with the command above}"

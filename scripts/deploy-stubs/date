@@ -1,3 +1,4 @@
 #!/usr/bin/env bash
+# Fake date: a new second on every call.
 n=$(cat "$STUB_STATE/clock" 2>/dev/null || echo 10); echo $((n + 1)) >"$STUB_STATE/clock"
 echo "20261221-1200$n"

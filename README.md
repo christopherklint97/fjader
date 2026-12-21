@@ -46,7 +46,7 @@ Fjäder is static files plus a small Bun server (`scripts/serve.ts`); writers' p
 
 ```sh
 install -m 600 .env.example .env   # set FJADER_PORT (loopback port) and FJADER_URL (HTTPS address)
-./scripts/deploy.sh --wait         # pull main's image, start it, check it; rolls back on failure
+./scripts/deploy.sh --wait         # pull main's image, start it, check it; prints the rollback command
 ./scripts/deploy.sh --rollback     # put the previous image back
 ```
 

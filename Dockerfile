@@ -4,6 +4,7 @@
 #
 #   docker build --build-arg FJADER_BUILD_ID=$(git rev-parse --short=7 HEAD) -t fjader .
 
+# The Bun of package.json (packageManager); CI passes it, scripts/dockerfile.test.ts checks it.
 ARG BUN_VERSION=1.5.0
 
 FROM oven/bun:${BUN_VERSION} AS build
@@ -19,8 +20,8 @@ RUN bun run build
 
 FROM oven/bun:${BUN_VERSION}-slim AS runtime
 ARG FJADER_BUILD_ID
-LABEL org.opencontainers.image.source="https://github.com/christopherklint97/fjader" \
-      org.opencontainers.image.licenses="AGPL-3.0-only" \
+# CI adds the source and revision labels.
+LABEL org.opencontainers.image.licenses="AGPL-3.0-only" \
       org.opencontainers.image.title="fjader" \
       org.opencontainers.image.version="${FJADER_BUILD_ID}"
 WORKDIR /app
