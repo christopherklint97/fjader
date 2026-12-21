@@ -181,9 +181,13 @@ export const test = base.extend<{ server: TestServer; documents: Documents }>({
 		await use(server)
 		process.kill()
 	},
-	documents: async ({ context }, use) => {
-		await use(await recordDocuments(context))
-	},
+	// Automatic, so that recording starts before the first page loads in every test.
+	documents: [
+		async ({ context }, use) => {
+			await use(await recordDocuments(context))
+		},
+		{ auto: true },
+	],
 })
 
 export { expect }
