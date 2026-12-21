@@ -24,6 +24,11 @@ function harnessClient() {
 		createWorker: () => {
 			worker = startStorageWorker() as WorkerLike & Worker
 			spawned++
+			const n = spawned
+			console.log(`[harness] worker ${n} started`)
+			worker.addEventListener('error', (e) => {
+				console.log(`[harness] worker ${n} error: ${(e as ErrorEvent).message ?? e.type}`)
+			})
 			return worker
 		},
 	})

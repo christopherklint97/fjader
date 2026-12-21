@@ -235,7 +235,8 @@ test.describe('18: restart', () => {
 	}) => {
 		// Progress lines, so that a hang shows the step it stopped at.
 		page.on('console', (m) => {
-			if (m.text().startsWith('[18]') || m.type() === 'error') console.log(m.text())
+			if (m.text().startsWith('[18]') || m.text().startsWith('[harness]') || m.type() === 'error')
+				console.log(m.text())
 		})
 		const result = await page.evaluate(async () => {
 			const h = window.harness
@@ -277,6 +278,10 @@ test.describe('18: restart', () => {
 			// A crash from outside.
 			step('crash')
 			s.crash()
+			setTimeout(async () => {
+				const locks = await navigator.locks.query()
+				step(`probe spawned=${s.spawned()} locks=${JSON.stringify(locks)}`)
+			}, 3000)
 			await new Promise<void>((resolve) => {
 				const off = s.client.on((e) => {
 					if (e.type === 'restarted') {
