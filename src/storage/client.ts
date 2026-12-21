@@ -189,7 +189,7 @@ class Client implements StorageClient {
 			event.error.code !== 'invalid' &&
 			event.attempts >= FAILED_ATTEMPTS
 		) {
-			this.recover(new StorageRequestError(event.error))
+			this.recover(new StorageRequestError(event.error), true)
 		}
 	}
 
@@ -200,16 +200,17 @@ class Client implements StorageClient {
 			this.dispose(storageError('unavailable', 'the storage worker failed to start'))
 			return
 		}
-		this.recover(storageError('io', 'the storage worker stopped'))
+		this.recover(storageError('io', 'the storage worker stopped'), false)
 	}
 
-	/** Restarts, unless the worker that failed came from a restart and never stored anything, or
-	 * restarts have become too frequent: then storage stops. */
-	private recover(error: StorageRequestError): void {
+	/** Restarts the worker. Storage stops instead when a worker started by a restart reaches
+	 * three failed attempts before storing anything (section 6.4, step 8), or when restarts have
+	 * become too frequent. */
+	private recover(error: StorageRequestError, attemptsFailed: boolean): void {
 		if (this.restarting || this.stoppedWith || this.projectId === null) return
 		const now = Date.now()
 		this.restarts = this.restarts.filter((t) => now - t < RESTART_WINDOW_MS)
-		if (this.unproven || this.restarts.length >= MAX_RESTARTS) {
+		if ((attemptsFailed && this.unproven) || this.restarts.length >= MAX_RESTARTS) {
 			this.stop(error)
 			return
 		}

@@ -249,6 +249,29 @@ describe('restart (18)', () => {
 		expect(storedText(doc as never)).toBe(typist.text())
 	})
 
+	test('a worker that dies right after a restart is restarted again', async () => {
+		const typist = await openScene()
+		const h = holder(typist)
+		await client.restart()
+		h.type()
+		spawned[1]?.crash()
+		await until((e) => e.type === 'restarted' && spawned.length === 3)
+		await client.flush()
+		expect(h.held.size).toBe(0)
+		expect(events.some((e) => e.type === 'stopped')).toBe(false)
+	})
+
+	test('too many restarts stop storage', async () => {
+		await openScene()
+		await client.restart()
+		await client.restart()
+		await client.restart()
+		spawned[3]?.crash()
+		const stopped = await until((e) => e.type === 'stopped')
+		expect(stopped).toMatchObject({ error: { code: 'io' } })
+		expect(spawned.length).toBe(4)
+	})
+
 	test('three failed commits restart the worker; three more stop storage', async () => {
 		const typist = await openScene()
 		const h = holder(typist)
