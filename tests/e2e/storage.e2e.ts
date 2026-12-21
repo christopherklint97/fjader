@@ -233,9 +233,19 @@ test.describe('18: restart', () => {
 	test('restart() and a crash: lock taken at once, pending rejected, updates stored once', async ({
 		page,
 	}) => {
+		// Progress lines, so that a hang shows the step it stopped at.
+		page.on('console', (m) => {
+			if (m.text().startsWith('[18]') || m.type() === 'error') console.log(m.text())
+		})
 		const result = await page.evaluate(async () => {
 			const h = window.harness
 			const s = await h.session('p1', { create: 'R' })
+			const t0 = performance.now()
+			const step = (what: string) =>
+				console.log(`[18] ${Math.round(performance.now() - t0)} ms ${what}`)
+			s.client.on((e) =>
+				step(`event ${e.type}${'error' in e ? ` ${JSON.stringify(e.error)}` : ''}`),
+			)
 			// The SceneStore's part: hold every change until durable, re-send after restarted.
 			const held = new Map<number, Uint8Array>()
 			const send = () => {
@@ -257,12 +267,15 @@ test.describe('18: restart', () => {
 				(e) => (e as { code: string }).code,
 			)
 			const started = performance.now()
+			step('restart')
 			await s.client.restart()
+			step('restarted')
 			const restartMs = performance.now() - started
 			const pendingCode = await pending
 			for (let i = 0; i < 20; i++) send()
 
 			// A crash from outside.
+			step('crash')
 			s.crash()
 			await new Promise<void>((resolve) => {
 				const off = s.client.on((e) => {
@@ -273,7 +286,9 @@ test.describe('18: restart', () => {
 				})
 			})
 			for (let i = 0; i < 20; i++) send()
+			step('flush')
 			await s.client.flush()
+			step('flushed')
 			const rows = (await s.sql('SELECT count(*) FROM doc_update WHERE scene_id = ?', [
 				s.sceneId,
 			])) as [[number]]
