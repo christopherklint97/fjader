@@ -3,7 +3,7 @@ import { Window } from 'happy-dom'
 import { DOMParser, DOMSerializer, Fragment, type Node as PMNode } from 'prosemirror-model'
 import { type Command, EditorState, NodeSelection, TextSelection } from 'prosemirror-state'
 import { prose } from './prose'
-import { kitchenSink } from './test-docs'
+import { GEN_1, kitchenSink } from './test-docs'
 
 const schema = prose.schema
 const window = new Window()
@@ -54,6 +54,13 @@ describe('schema', () => {
 		expect(() => schema.nodeFromJSON({ type: 'doc', content: [] }).check()).toThrow()
 	})
 
+	test('rejects heading levels other than 1 to 3 and a provenance gen that is not a UUID', () => {
+		expect(() => schema.nodes.heading?.create({ level: 4 })).toThrow()
+		expect(() => schema.nodes.heading?.create({ level: 0 })).toThrow()
+		expect(() => schema.mark('provenance', { origin: 'ai', gen: 'x' })).toThrow()
+		expect(() => schema.mark('provenance', { origin: 'typed', gen: GEN_1 })).toThrow()
+	})
+
 	test('rejects a block quote containing a heading', () => {
 		expect(() => schema.nodes.blockquote?.createChecked(null, [h(1, 'x')])).toThrow()
 		expect(() =>
@@ -76,7 +83,7 @@ describe('schema', () => {
 
 describe('DOM', () => {
 	test('output: <p dir="auto">, <h3> to <h5>, <blockquote>, <hr>, provenance span', () => {
-		const ai = schema.mark('provenance', { origin: 'ai', gen: 'g1' })
+		const ai = schema.mark('provenance', { origin: 'ai', gen: GEN_1 })
 		const html = serialize(
 			doc(
 				p('a'),
@@ -91,21 +98,21 @@ describe('DOM', () => {
 		expect(html).toBe(
 			'<p dir="auto">a</p><h3 dir="auto">b</h3><h4 dir="auto">c</h4><h5 dir="auto">d</h5>' +
 				'<blockquote><p dir="auto">e</p></blockquote><hr>' +
-				'<p dir="auto"><span data-prov="ai" data-gen="g1">f</span></p>',
+				`<p dir="auto"><span data-prov="ai" data-gen="${GEN_1}">f</span></p>`,
 		)
 	})
 
 	test('a provenance span is parsed inside data-fjader and is plain text outside', () => {
 		const inside = parse(
-			'<div data-fjader><p>a<span data-prov="ai" data-gen="x">b</span></p></div>',
+			`<div data-fjader><p>a<span data-prov="ai" data-gen="${GEN_1}">b</span></p></div>`,
 		)
 		const marked = inside.firstChild?.child(1)
 		expect(marked?.text).toBe('b')
 		expect(marked?.marks.map((m) => m.toJSON())).toEqual([
-			{ type: 'provenance', attrs: { origin: 'ai', gen: 'x' } },
+			{ type: 'provenance', attrs: { origin: 'ai', gen: GEN_1 } },
 		])
 
-		const outside = parse('<p>a<span data-prov="ai" data-gen="x">b</span></p>')
+		const outside = parse(`<p>a<span data-prov="ai" data-gen="${GEN_1}">b</span></p>`)
 		expect(outside.firstChild?.childCount).toBe(1)
 		expect(outside.firstChild?.textContent).toBe('ab')
 		expect(outside.firstChild?.firstChild?.marks).toEqual([])
@@ -113,10 +120,10 @@ describe('DOM', () => {
 
 	test('a provenance span with an unknown origin or no gen is plain text', () => {
 		const bad = parse(
-			'<div data-fjader><p><span data-prov="human" data-gen="x">a</span><span data-prov="ai">b</span></p></div>',
+			`<div data-fjader><p><span data-prov="human" data-gen="${GEN_1}">a</span><span data-prov="ai">b</span><span data-prov="ai" data-gen="x">c</span></p></div>`,
 		)
 		expect(bad.firstChild?.firstChild?.marks).toEqual([])
-		expect(bad.firstChild?.textContent).toBe('ab')
+		expect(bad.firstChild?.textContent).toBe('abc')
 	})
 
 	test('the app own output round-trips through the parser', () => {
@@ -187,6 +194,46 @@ describe('block commands', () => {
 		expect(commandOf('paragraph').isActive(unwrapped)).toBe(true)
 	})
 
+	test('heading over a quoted and a plain paragraph changes both', () => {
+		const d = doc(quote(p('a')), p('b'))
+		const next = run(commandOf('heading1').apply, stateAt(d, 2, 6))
+		expect(next?.doc.eq(doc(h(1, 'a'), h(1, 'b')))).toBe(true)
+	})
+
+	test('heading over two block quotes lifts the selected paragraphs of both', () => {
+		const d = doc(quote(p('a'), p('b')), p('c'), quote(p('d'), p('e')))
+		// from the start of "b" (5) to the end of "d" (14)
+		const next = run(commandOf('heading2').apply, stateAt(d, 5, 14))
+		expect(next?.doc.eq(doc(quote(p('a')), h(2, 'b'), h(2, 'c'), h(2, 'd'), quote(p('e'))))).toBe(
+			true,
+		)
+	})
+
+	test('block quote over a mixed selection quotes all of it', () => {
+		const d = doc(quote(p('a')), p('b'))
+		const next = run(commandOf('blockquote').apply, stateAt(d, 2, 6)) as EditorState
+		expect(next.doc.eq(doc(quote(p('a'), p('b'))))).toBe(true)
+		expect(commandOf('blockquote').isActive(next)).toBe(true)
+	})
+
+	test('block quote across two quotes joins them', () => {
+		const d = doc(quote(p('a')), h(1, 'b'), quote(p('c')))
+		const next = run(commandOf('blockquote').apply, stateAt(d, 2, 10))
+		expect(next?.doc.eq(doc(quote(p('a'), p('b'), p('c'))))).toBe(true)
+	})
+
+	test('block quote across a scene break quotes each side and leaves the break', () => {
+		const d = doc(p('a'), hr(), p('b'), p('c'))
+		const next = run(commandOf('blockquote').apply, stateAt(d, 1, 9))
+		expect(next?.doc.eq(doc(quote(p('a')), hr(), quote(p('b'), p('c'))))).toBe(true)
+	})
+
+	test('block quote off over a selection across two quotes lifts both', () => {
+		const d = doc(quote(p('a')), quote(p('b')))
+		const next = run(commandOf('blockquote').apply, stateAt(d, 2, 7))
+		expect(next?.doc.eq(doc(p('a'), p('b')))).toBe(true)
+	})
+
 	test('scene break is inserted after the caret block, never active', () => {
 		const state = stateAt(doc(p('ab'), p('cd')), 2)
 		const next = run(commandOf('scene_break').apply, state) as EditorState
@@ -217,6 +264,13 @@ describe('keymap', () => {
 	test('Enter splits the block', () => {
 		const next = run(key('Enter'), stateAt(doc(p('abcd')), 3))
 		expect(next?.doc.eq(doc(p('ab'), p('cd')))).toBe(true)
+	})
+
+	test('Enter at the start of a heading puts an empty paragraph before it', () => {
+		const next = run(key('Enter'), stateAt(doc(p('x'), h(1, 'ab')), 4)) as EditorState
+		expect(next.doc.eq(doc(p('x'), p(), h(1, 'ab')))).toBe(true)
+		expect(next.selection.$from.parent.type.name).toBe('heading')
+		expect(next.selection.$from.parentOffset).toBe(0)
 	})
 
 	test('Enter in a heading starts a paragraph', () => {

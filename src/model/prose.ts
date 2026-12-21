@@ -29,6 +29,16 @@ function inApp(dom: HTMLElement): boolean {
 	return dom.closest('[data-fjader]') !== null
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function isOrigin(value: unknown): value is 'ai' | 'ai-edited' {
+	return value === 'ai' || value === 'ai-edited'
+}
+
+function isGen(value: unknown): value is string {
+	return typeof value === 'string' && UUID.test(value)
+}
+
 const nodes: Record<string, NodeSpec> = {
 	doc: { content: 'block+' },
 	paragraph: {
@@ -40,7 +50,16 @@ const nodes: Record<string, NodeSpec> = {
 	heading: {
 		group: 'block',
 		content: 'text*',
-		attrs: { level: { default: 1, validate: 'number' } },
+		attrs: {
+			level: {
+				default: 1,
+				validate: (value: unknown) => {
+					if (value !== 1 && value !== 2 && value !== 3) {
+						throw new RangeError(`heading level must be 1, 2 or 3, not ${String(value)}`)
+					}
+				},
+			},
+		},
 		defining: true,
 		// The app writes levels 1 to 3 as <h3> to <h5> (the pane uses <h2> for folder titles);
 		// HTML from elsewhere uses <h1> to <h3> for them. Deeper levels become level 3.
@@ -71,7 +90,19 @@ const marks: Record<string, MarkSpec> = {
 	// First, so that a provenance span is the outermost element and formatting inside it does
 	// not split it.
 	provenance: {
-		attrs: { origin: {} /* 'ai' | 'ai-edited' */, gen: {} /* generation id, a UUID */ },
+		attrs: {
+			origin: {
+				validate: (value: unknown) => {
+					if (!isOrigin(value)) throw new RangeError(`unknown provenance origin ${String(value)}`)
+				},
+			},
+			gen: {
+				validate: (value: unknown) => {
+					if (!isGen(value))
+						throw new RangeError(`provenance gen must be a UUID, not ${String(value)}`)
+				},
+			},
+		},
 		inclusive: false, // typing at either edge of a span is typed text
 		excludes: 'provenance',
 		parseDOM: [
@@ -82,7 +113,7 @@ const marks: Record<string, MarkSpec> = {
 					if (!inApp(dom)) return false
 					const origin = dom.getAttribute('data-prov')
 					const gen = dom.getAttribute('data-gen')
-					if ((origin !== 'ai' && origin !== 'ai-edited') || !gen) return false
+					if (!isOrigin(origin) || !isGen(gen)) return false
 					return { origin, gen }
 				},
 			},
@@ -166,15 +197,27 @@ function selectedBlocks(state: EditorState): SelectedBlock[] {
 	return found
 }
 
-/** Lifts every selected paragraph out of the block quotes around it. */
-function liftOutOfQuotes(tr: Transaction): void {
-	const { from, to } = tr.selection
-	const range = tr.doc
-		.resolve(from)
-		.blockRange(tr.doc.resolve(to), (node) => node.type === blockquote)
-	if (!range) return
-	const target = liftTarget(range)
-	if (target !== null) tr.lift(range, target)
+/** Lifts the paragraphs between from and to out of every block quote that holds one of them,
+ * working backwards so that earlier positions stay valid. */
+function liftOutOfQuotes(tr: Transaction, from: number, to: number): void {
+	const quotes: number[] = []
+	tr.doc.forEach((node, pos) => {
+		if (node.type === blockquote && pos < to && pos + node.nodeSize > from) quotes.push(pos)
+	})
+	for (const pos of quotes.reverse()) {
+		const quote = tr.doc.nodeAt(pos) as PMNode
+		const $start = tr.doc.resolve(Math.max(from, pos + 1))
+		const $end = tr.doc.resolve(Math.min(to, pos + quote.nodeSize - 1))
+		const range = $start.blockRange($end, (node) => node.type === blockquote)
+		const target = range && liftTarget(range)
+		if (range && target !== null) tr.lift(range, target)
+	}
+}
+
+/** Lifts the selection out of block quotes; returns the selection's range afterwards. */
+function liftSelection(tr: Transaction): { from: number; to: number } {
+	liftOutOfQuotes(tr, tr.selection.from, tr.selection.to)
+	return { from: tr.selection.from, to: tr.selection.to }
 }
 
 /** Sets the selected text blocks to one type, lifting them out of block quotes first. */
@@ -182,11 +225,36 @@ function setBlock(type: NodeType, attrs: Record<string, unknown> | null): Comman
 	return (state, dispatch) => {
 		if (selectedBlocks(state).length === 0) return false
 		const tr = state.tr
-		liftOutOfQuotes(tr)
-		tr.setBlockType(tr.selection.from, tr.selection.to, type, attrs)
+		const { from, to } = liftSelection(tr)
+		tr.setBlockType(from, to, type, attrs)
 		if (!tr.docChanged) return false
 		dispatch?.(tr.scrollIntoView())
 		return true
+	}
+}
+
+/** Wraps each run of top-level text blocks between from and to in its own block quote. Scene
+ * breaks split the runs and stay outside. Works backwards so earlier positions stay valid. */
+function wrapRuns(tr: Transaction, from: number, to: number): void {
+	const runs: { start: number; end: number }[] = []
+	let run: { start: number; end: number } | null = null
+	tr.doc.forEach((node, pos) => {
+		const end = pos + node.nodeSize
+		if (pos >= to || end <= from) return
+		if (node.isTextblock) {
+			if (run && run.end === pos) run.end = end
+			else {
+				run = { start: pos, end }
+				runs.push(run)
+			}
+		} else {
+			run = null
+		}
+	})
+	for (const { start, end } of runs.reverse()) {
+		const range = tr.doc.resolve(start + 1).blockRange(tr.doc.resolve(end - 1))
+		const wrapping = range && findWrapping(range, blockquote)
+		if (range && wrapping) tr.wrap(range, wrapping)
 	}
 }
 
@@ -194,15 +262,10 @@ const toggleQuote: Command = (state, dispatch) => {
 	const blocks = selectedBlocks(state)
 	if (blocks.length === 0) return false
 	const tr = state.tr
-	if (blocks.every((b) => b.inQuote)) {
-		liftOutOfQuotes(tr)
-	} else {
-		liftOutOfQuotes(tr)
-		tr.setBlockType(tr.selection.from, tr.selection.to, paragraph)
-		const range = tr.selection.$from.blockRange(tr.selection.$to)
-		const wrapping = range && findWrapping(range, blockquote)
-		if (!range || !wrapping) return false
-		tr.wrap(range, wrapping)
+	const { from, to } = liftSelection(tr)
+	if (!blocks.every((b) => b.inQuote)) {
+		tr.setBlockType(from, to, paragraph)
+		wrapRuns(tr, from, to)
 	}
 	if (!tr.docChanged) return false
 	dispatch?.(tr.scrollIntoView())
@@ -264,10 +327,15 @@ const blockCommands: BlockCommand[] = [
 
 // ---- keys -----------------------------------------------------------------------------------
 
-/** Enter in a heading: the text after the caret becomes a paragraph. */
+/** Enter in a heading: the text after the caret becomes a paragraph. At the start of a heading
+ * with text, an empty paragraph goes before it and the heading stays a heading. */
 const splitHeading: Command = (state, dispatch) => {
-	const { $from } = state.selection
+	const { $from, empty } = state.selection
 	if ($from.parent.type !== heading) return false
+	if (empty && $from.parentOffset === 0 && $from.parent.content.size > 0) {
+		dispatch?.(state.tr.insert($from.before(), paragraph.create()).scrollIntoView())
+		return true
+	}
 	return splitBlockAs(() => ({ type: paragraph }))(state, dispatch)
 }
 
@@ -290,7 +358,7 @@ const liftQuoteStart: Command = (state, dispatch) => {
 	if ($from.depth < 2 || $from.node(-1).type !== blockquote || $from.index(-1) !== 0) return false
 	if (dispatch) {
 		const tr = state.tr
-		liftOutOfQuotes(tr)
+		liftSelection(tr)
 		dispatch(tr.scrollIntoView())
 	}
 	return true

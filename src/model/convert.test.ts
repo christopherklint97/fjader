@@ -1,8 +1,15 @@
 import { describe, expect, test } from 'bun:test'
 import * as Y from 'yjs'
-import { BODY, docFromYdoc, emptySceneState, stateFromDoc, ydocFromStored } from './convert'
+import {
+	BODY,
+	docFromYdoc,
+	emptySceneState,
+	SceneDocError,
+	stateFromDoc,
+	ydocFromStored,
+} from './convert'
 import { prose } from './prose'
-import { generatedDocs, kitchenSink } from './test-docs'
+import { GEN_1, generatedDocs, kitchenSink } from './test-docs'
 
 describe('convert', () => {
 	test('docFromYdoc(ydocFromStored(stateFromDoc(doc), [])) equals doc, marks included', () => {
@@ -25,7 +32,7 @@ describe('convert', () => {
 		const delta = text.toDelta() as { insert: string; attributes?: Record<string, unknown> }[]
 		expect(delta[1]).toEqual({ insert: 'italic', attributes: { em: {} } })
 		expect(delta.find((d) => d.insert === ' machine')?.attributes).toEqual({
-			provenance: { origin: 'ai', gen: 'gen-1' },
+			provenance: { origin: 'ai', gen: GEN_1 },
 		})
 	})
 
@@ -68,5 +75,78 @@ describe('convert', () => {
 		const doc = docFromYdoc(ydocFromStored(emptySceneState(prose), []), prose)
 		expect(doc.toJSON()).toEqual({ type: 'doc', content: [{ type: 'paragraph' }] })
 		expect(docFromYdoc(new Y.Doc(), prose).eq(doc)).toBe(true)
+	})
+
+	describe('content that does not fit the schema', () => {
+		/** A Y.Doc whose body holds the given elements, built the way the binding stores them. */
+		function ydocWith(...elements: Y.XmlElement[]): Y.Doc {
+			const ydoc = new Y.Doc()
+			ydoc.getXmlFragment(BODY).insert(0, elements)
+			return ydoc
+		}
+		function element(
+			name: string,
+			attrs: Record<string, unknown>,
+			...children: (Y.XmlElement | Y.XmlText)[]
+		) {
+			const el = new Y.XmlElement(name)
+			for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value as string)
+			el.insert(0, children)
+			return el
+		}
+		function text(value: string, attributes?: Record<string, unknown>) {
+			const t = new Y.XmlText()
+			t.insert(0, value, attributes)
+			return t
+		}
+		function expectError(ydoc: Y.Doc, code: SceneDocError['code']) {
+			const before = Y.encodeStateAsUpdate(ydoc)
+			let error: unknown
+			try {
+				docFromYdoc(ydoc, prose)
+			} catch (e) {
+				error = e
+			}
+			expect(error).toBeInstanceOf(SceneDocError)
+			expect((error as SceneDocError).code).toBe(code)
+			// The caller's document is never changed.
+			expect(Y.encodeStateAsUpdate(ydoc)).toEqual(before)
+		}
+
+		test('a block quote containing a heading is corrupt', () => {
+			expectError(
+				ydocWith(element('blockquote', {}, element('heading', { level: 1 }, text('h')))),
+				'corrupt',
+			)
+		})
+
+		test('a heading of level 7 is corrupt', () => {
+			expectError(
+				ydocWith(element('paragraph', {}, text('a')), element('heading', { level: 7 }, text('h'))),
+				'corrupt',
+			)
+		})
+
+		test('an invalid provenance gen is corrupt', () => {
+			expectError(
+				ydocWith(element('paragraph', {}, text('a', { provenance: { origin: 'ai', gen: 'x' } }))),
+				'corrupt',
+			)
+		})
+
+		test('an unknown element or mark is newer-schema', () => {
+			expectError(
+				ydocWith(element('paragraph', {}, text('a')), element('table', {})),
+				'newer-schema',
+			)
+			expectError(ydocWith(element('paragraph', {}, text('a', { highlight: {} }))), 'newer-schema')
+		})
+
+		test('valid content leaves the Y.Doc unchanged too', () => {
+			const ydoc = ydocFromStored(stateFromDoc(kitchenSink()), [])
+			const before = Y.encodeStateAsUpdate(ydoc)
+			docFromYdoc(ydoc, prose)
+			expect(Y.encodeStateAsUpdate(ydoc)).toEqual(before)
+		})
 	})
 })

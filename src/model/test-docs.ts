@@ -5,6 +5,11 @@ import { prose } from './prose'
 
 const schema = prose.schema
 
+/** Generation ids for tests. */
+export const GEN_1 = '00000000-0000-4000-8000-000000000001'
+export const GEN_2 = '00000000-0000-4000-8000-000000000002'
+export const GEN_9 = '00000000-0000-4000-8000-000000000009'
+
 /** A small seeded random number generator (mulberry32), so failures can be reproduced. */
 export function random(seed: number): () => number {
 	let a = seed >>> 0
@@ -32,7 +37,7 @@ function marks(rnd: () => number): Mark[] {
 		result.push(
 			schema.mark('provenance', {
 				origin: rnd() < 0.5 ? 'ai' : 'ai-edited',
-				gen: pick(rnd, ['gen-a', 'gen-b']),
+				gen: pick(rnd, [GEN_1, GEN_2]),
 			}),
 		)
 	}
@@ -74,8 +79,8 @@ export function kitchenSink(): PMNode {
 			text,
 			names.map((n) => schema.mark(n)),
 		)
-	const ai = schema.mark('provenance', { origin: 'ai', gen: 'gen-1' })
-	const edited = schema.mark('provenance', { origin: 'ai-edited', gen: 'gen-2' })
+	const ai = schema.mark('provenance', { origin: 'ai', gen: GEN_1 })
+	const edited = schema.mark('provenance', { origin: 'ai-edited', gen: GEN_2 })
 	return schema.node('doc', null, [
 		schema.node('heading', { level: 1 }, [t('Chapter one')]),
 		schema.node('heading', { level: 2 }, [t('Part')]),

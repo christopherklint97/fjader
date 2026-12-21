@@ -4,10 +4,10 @@ import type { Mark, Node as PMNode } from 'prosemirror-model'
 import { EditorState, TextSelection, type Transaction } from 'prosemirror-state'
 import { prose } from './prose'
 import { provenancePlugin } from './provenance'
-import { random } from './test-docs'
+import { GEN_1, GEN_2, GEN_9, random } from './test-docs'
 
 const schema = prose.schema
-const prov = (origin: 'ai' | 'ai-edited', gen = 'g1') => schema.mark('provenance', { origin, gen })
+const prov = (origin: 'ai' | 'ai-edited', gen = GEN_1) => schema.mark('provenance', { origin, gen })
 const em = schema.mark('em')
 
 /** <p>typed |AI TEXT| typed</p>: the ai span "AI TEXT" runs from 7 to 14. */
@@ -125,10 +125,10 @@ describe('provenance rule 1: changes inside an ai span', () => {
 	test('only the contiguous span with that gen changes', () => {
 		const doc = schema.node('doc', null, [
 			schema.node('paragraph', null, [
-				schema.text('one', [prov('ai', 'g1')]),
+				schema.text('one', [prov('ai', GEN_1)]),
 				schema.text(' '),
-				schema.text('two', [prov('ai', 'g1')]),
-				schema.text('three', [prov('ai', 'g2')]),
+				schema.text('two', [prov('ai', GEN_1)]),
+				schema.text('three', [prov('ai', GEN_2)]),
 			]),
 		])
 		const state = EditorState.create({ doc, plugins: [provenancePlugin()] })
@@ -208,7 +208,10 @@ describe('provenance rules 2 and 3: the origin never goes back', () => {
 		['removing every mark', (tr) => tr.removeMark(0, 21)],
 		['removing part of the mark', (tr) => tr.removeMark(8, 10, schema.marks.provenance)],
 		['setting the origin back to ai', (tr) => tr.addMark(7, 14, prov('ai'))],
-		['changing the gen', (tr) => tr.addMark(7, 14, prov('ai-edited', 'other'))],
+		[
+			'changing the gen',
+			(tr) => tr.addMark(7, 14, prov('ai-edited', '00000000-0000-4000-8000-00000000000f')),
+		],
 		[
 			'turning the block into a heading',
 			(tr) => tr.setBlockType(1, 21, schema.nodes.heading as never, { level: 1 }),
@@ -248,7 +251,7 @@ describe('provenance rules 2 and 3: the origin never goes back', () => {
 	})
 
 	test('typed text may be marked ai (the AI phase inserts it that way)', () => {
-		const next = apply(setup('ai'), (tr) => tr.addMark(1, 6, prov('ai', 'g9')))
+		const next = apply(setup('ai'), (tr) => tr.addMark(1, 6, prov('ai', GEN_9)))
 		expect(runs(next.doc)[0]).toEqual(['typed', 'ai'])
 	})
 
@@ -262,16 +265,16 @@ describe('provenance rules 2 and 3: the origin never goes back', () => {
 describe('provenance: random formatting never lowers an origin', () => {
 	test('500 random mark and block-type changes', () => {
 		const rnd = random(5)
-		const gens = ['g1', 'g2']
+		const gens = [GEN_1, GEN_2]
 		const rank = (m: Mark | undefined) => (!m ? 0 : m.attrs.origin === 'ai' ? 1 : 2)
 		const doc = schema.node('doc', null, [
 			schema.node('paragraph', null, [
 				schema.text('aa'),
-				schema.text('bbbb', [prov('ai', 'g1')]),
+				schema.text('bbbb', [prov('ai', GEN_1)]),
 				schema.text('cc'),
-				schema.text('dddd', [prov('ai-edited', 'g2')]),
+				schema.text('dddd', [prov('ai-edited', GEN_2)]),
 			]),
-			schema.node('paragraph', null, [schema.text('eeee', [prov('ai', 'g2')]), schema.text('ff')]),
+			schema.node('paragraph', null, [schema.text('eeee', [prov('ai', GEN_2)]), schema.text('ff')]),
 		])
 		let state = EditorState.create({ doc, plugins: [provenancePlugin()] })
 		for (let i = 0; i < 500; i++) {
@@ -300,5 +303,52 @@ describe('provenance: random formatting never lowers an origin', () => {
 				}
 			})
 		}
+	})
+})
+
+describe('provenance: a span across text blocks', () => {
+	test('a change in one block turns the whole contiguous span into ai-edited', () => {
+		const ai = prov('ai')
+		const doc = schema.node('doc', null, [
+			schema.node('paragraph', null, [schema.text('typed '), schema.text('one', [ai])]),
+			schema.node('paragraph', null, [schema.text('two', [ai])]),
+			schema.node('blockquote', null, [
+				schema.node('paragraph', null, [schema.text('three', [ai]), schema.text(' typed')]),
+			]),
+			schema.node('scene_break'),
+			schema.node('paragraph', null, [schema.text('four', [ai])]),
+		])
+		const state = EditorState.create({ doc, plugins: [provenancePlugin()] })
+		// "two" runs from 12 to 15; type inside it.
+		const next = typeAt(state, 14, 'x')
+		expect(runs(next.doc, 0)).toEqual([
+			['typed ', null],
+			['one', 'ai-edited'],
+		])
+		expect(runs(next.doc, 1)).toEqual([['twxo', 'ai-edited']])
+		expect(runs(next.doc.child(2), 0)).toEqual([
+			['three', 'ai-edited'],
+			[' typed', null],
+		])
+		// A scene break ends the span.
+		expect(runs(next.doc, 4)).toEqual([['four', 'ai']])
+	})
+
+	test('an empty block or typed text at the boundary ends the span', () => {
+		const ai = prov('ai')
+		const doc = schema.node('doc', null, [
+			schema.node('paragraph', null, [schema.text('one', [ai]), schema.text('.')]),
+			schema.node('paragraph', null, [schema.text('two', [ai])]),
+			schema.node('paragraph'),
+			schema.node('paragraph', null, [schema.text('three', [ai])]),
+		])
+		const state = EditorState.create({ doc, plugins: [provenancePlugin()] })
+		const next = typeAt(state, 8, 'x') // inside "two" (7 to 10)
+		expect(runs(next.doc, 0)).toEqual([
+			['one', 'ai'],
+			['.', null],
+		])
+		expect(runs(next.doc, 1)).toEqual([['txwo', 'ai-edited']])
+		expect(runs(next.doc, 3)).toEqual([['three', 'ai']])
 	})
 })

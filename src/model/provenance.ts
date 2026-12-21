@@ -55,23 +55,18 @@ function gensBetween(doc: PMNode, from: number, to: number, type: MarkType): Set
 	return gens
 }
 
-/** The run of text with a provenance mark of this gen that contains or touches pos, within one
- * text block. */
-function spanAround(
-	doc: PMNode,
-	pos: number,
+/** The run of children of a text block with a provenance mark of this gen that contains or
+ * touches the content offset at, as content offsets. */
+function runIn(
+	block: PMNode,
+	at: number,
 	gen: string,
 	type: MarkType,
 ): { from: number; to: number } | null {
-	const $pos = doc.resolve(pos)
-	const parent = $pos.parent
-	if (!parent.inlineContent) return null
-	const base = $pos.start()
-	const at = pos - base
 	let run: { from: number; to: number } | null = null
 	let offset = 0
-	for (let i = 0; i < parent.childCount; i++) {
-		const child = parent.child(i)
+	for (let i = 0; i < block.childCount; i++) {
+		const child = block.child(i)
 		const end = offset + child.nodeSize
 		if (provenanceOf(child.marks, type)?.attrs.gen === gen) {
 			if (run && run.to === offset) run.to = end
@@ -83,7 +78,57 @@ function spanAround(
 		offset = end
 	}
 	if (!run || run.from > at || at > run.to) return null
-	return { from: base + run.from, to: base + run.to }
+	return run
+}
+
+/** The whole contiguous span of this gen that contains or touches pos. It continues into the
+ * text block before when it starts at the start of its block and the block before ends with
+ * the same gen, and likewise forwards. A scene break or an empty block ends it. */
+function spanAround(
+	doc: PMNode,
+	pos: number,
+	gen: string,
+	type: MarkType,
+): { from: number; to: number } | null {
+	const $pos = doc.resolve(pos)
+	if (!$pos.parent.inlineContent) return null
+	const run = runIn($pos.parent, pos - $pos.start(), gen, type)
+	if (!run) return null
+	const span = { from: $pos.start() + run.from, to: $pos.start() + run.to }
+	const atStart = run.from === 0
+	const atEnd = run.to === $pos.parent.content.size
+	if (!atStart && !atEnd) return span
+
+	// Text blocks and leaf blocks in document order, with the position of their content.
+	const lines: { node: PMNode; start: number }[] = []
+	doc.descendants((node, nodePos) => {
+		if (node.isTextblock || (node.isBlock && node.isLeaf)) {
+			lines.push({ node, start: nodePos + 1 })
+			return false
+		}
+		return true
+	})
+	const index = lines.findIndex((line) => line.start === $pos.start())
+	if (atStart) {
+		for (let i = index - 1; i >= 0; i--) {
+			const { node, start } = lines[i] as { node: PMNode; start: number }
+			const size = node.content.size
+			const before = node.isTextblock && size > 0 ? runIn(node, size, gen, type) : null
+			if (!before || before.to !== size) break
+			span.from = start + before.from
+			if (before.from !== 0) break
+		}
+	}
+	if (atEnd) {
+		for (let i = index + 1; i < lines.length; i++) {
+			const { node, start } = lines[i] as { node: PMNode; start: number }
+			const after = node.isTextblock && node.content.size > 0 ? runIn(node, 0, gen, type) : null
+			if (after?.from !== 0) break
+			span.to = start + after.to
+			if (after.to !== node.content.size) break
+		}
+	}
+	return span
 }
 
 /** True when `next` may replace `prev` on the same text under rule 2. */
