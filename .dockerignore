@@ -7,6 +7,7 @@
 *.local
 node_modules
 dist
+dist-b
 docs
 spikes
 tests

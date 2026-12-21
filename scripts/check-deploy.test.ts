@@ -1,8 +1,9 @@
 // check-deploy.ts against scripts/serve.ts, correct and deliberately wrong (spec 17, AC4).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { buildServiceWorker } from './build-sw'
 import { checkDeploy, INITIAL_TRANSFER_BUDGET, parseArgs } from './check-deploy'
 import { createHandler } from './serve'
 
@@ -95,6 +96,24 @@ describe('check-deploy.ts', () => {
 		expect(result.failures).toEqual([])
 		expect(result.lines.filter((line) => line.startsWith('skip'))).toEqual([])
 		expect(result.lines.join('\n')).toContain('all 5 precached files answer 200')
+	})
+
+	test("with package 02's public/ files and build-sw.ts, runs every check and passes", async () => {
+		const dist = path.join(base, 'package-02')
+		mkdirSync(path.join(dist, 'assets'), { recursive: true })
+		cpSync(path.join(import.meta.dir, '..', 'public'), dist, { recursive: true })
+		writeFileSync(path.join(dist, 'index.html'), shell('abc1234'))
+		writeFileSync(path.join(dist, 'assets', 'index-1234.js'), 'console.log("app")')
+		writeFileSync(path.join(dist, 'assets', 'index-1234.css'), 'body { margin: 0 }')
+		writeFileSync(path.join(dist, 'assets', 'sqlite3-1234.wasm'), new Uint8Array([0, 97, 115, 109]))
+		const { precache } = await buildServiceWorker(dist)
+		const result = await checkDeploy({ url: start(dist), dist })
+		expect(result.failures).toEqual([])
+		expect(result.lines.filter((line) => line.startsWith('skip'))).toEqual([])
+		expect(result.lines).toContain(`ok    all ${precache.length} precached files answer 200`)
+		for (const pathname of ['/sw.js', '/manifest.webmanifest', '/index.html']) {
+			expect(result.lines.some((line) => line.startsWith(`ok    ${pathname} has`))).toBe(true)
+		}
 	})
 
 	test('takes the expected build id from the build when none is given', async () => {

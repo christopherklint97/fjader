@@ -49,8 +49,10 @@ function withLimit(promise: Promise<void>, ms: number): Promise<void> {
 	return Promise.race([promise.catch(report), limit]).finally(() => clearTimeout(timer))
 }
 
-/** Runs every beforeReload callback, each limited to 500 ms, then reloads the page. */
-export async function reloadApp(): Promise<never> {
+/** Runs every beforeReload callback, each limited to 500 ms, and resolves when all have finished
+ * or run out of time. For a caller that must do something between flushing and reloading (the
+ * update flow); everyone else calls reloadApp. */
+export async function runBeforeReload(): Promise<void> {
 	await Promise.all(
 		[...beforeReloadCallbacks].map((fn) => {
 			let started: Promise<void>
@@ -62,6 +64,11 @@ export async function reloadApp(): Promise<never> {
 			return withLimit(started, BEFORE_RELOAD_LIMIT_MS)
 		}),
 	)
+}
+
+/** Runs every beforeReload callback, each limited to 500 ms, then reloads the page. */
+export async function reloadApp(): Promise<never> {
+	await runBeforeReload()
 	location.reload()
 	return new Promise<never>(() => {})
 }

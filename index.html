@@ -5,6 +5,67 @@
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 		<meta name="color-scheme" content="light dark" />
 		<meta name="fjader-build" content="__FJADER_BUILD_ID__" />
+		<script>
+			// Last line of defence (architecture.md section 11): when a same-origin script or
+			// stylesheet of this page fails to load, or a lazy chunk fails to load, reload once.
+			// A reload within 30 seconds of the previous one is not repeated. Once the app has
+			// started, it reloads through the app (window.__fjader, src/sw/page.ts), which saves
+			// first.
+			;(() => {
+				const KEY = 'fjader-recovery'
+				const recover = () => {
+					try {
+						if (Date.now() - Number(sessionStorage.getItem(KEY) || 0) < 30000) return
+						sessionStorage.setItem(KEY, String(Date.now()))
+					} catch {
+						return
+					}
+					const app = window.__fjader
+					if (app) app.reloadApp()
+					else location.reload()
+				}
+				const ours = (url) => {
+					try {
+						return new URL(url, location.href).origin === location.origin
+					} catch {
+						return false
+					}
+				}
+				addEventListener(
+					'error',
+					(event) => {
+						const el = event.target
+						if (el?.tagName === 'SCRIPT' && el.src && ours(el.src)) recover()
+						else if (
+							el?.tagName === 'LINK' &&
+							/(^|\s)(stylesheet|modulepreload)(\s|$)/i.test(el.rel) &&
+							ours(el.href)
+						)
+							recover()
+					},
+					true,
+				)
+				addEventListener('vite:preloadError', recover)
+				addEventListener('unhandledrejection', (event) => {
+					const message = String(event.reason?.message ?? '')
+					// Chromium, Firefox, and WebKit (whose message for a 404 page names its MIME type).
+					if (
+						/dynamically imported module|importing a module script failed|not a valid javascript mime type/i.test(
+							message,
+						)
+					) {
+						recover()
+					}
+				})
+			})()
+		</script>
+		<meta name="theme-color" media="(prefers-color-scheme: light)" content="#faf8f4" />
+		<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#161513" />
+		<meta name="apple-mobile-web-app-title" content="Fjäder" />
+		<meta name="mobile-web-app-capable" content="yes" />
+		<link rel="manifest" href="/manifest.webmanifest" />
+		<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 		<title>Fjäder</title>
 	</head>
 	<body>

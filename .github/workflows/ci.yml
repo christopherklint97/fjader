@@ -103,6 +103,9 @@ jobs:
       # The container has no git; the build id comes from the commit being tested.
       - name: Build
         run: FJADER_BUILD_ID="${GITHUB_SHA::7}" bun run build
+      # A second build with another id, for the update-flow tests (tests/e2e/update.e2e.ts).
+      - name: Build B
+        run: FJADER_BUILD_ID="${GITHUB_SHA::7}-b" bun run build:second
       - run: bun run test:e2e
       - run: bun run test:perf
       - name: Summarise budgets

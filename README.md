@@ -29,7 +29,7 @@ bun run typecheck           # tsc --noEmit
 bun run test                # unit tests (bun test), next to the code as *.test.ts
 ```
 
-Browser tests run against the production build, so build first. They need Playwright's browsers (`bunx playwright install chromium webkit`):
+Browser tests run against the production build, so build first. The update-flow tests also need a second build with another build id in `dist-b/` (`FJADER_BUILD_ID=second bun run build:second`). They need Playwright's browsers (`bunx playwright install chromium webkit`):
 
 ```sh
 bun run test:e2e            # tests/e2e/*.e2e.ts in Chromium and WebKit
