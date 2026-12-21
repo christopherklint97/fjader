@@ -80,6 +80,7 @@ Unit tests sit next to the code they test as `*.test.ts`.
 | prosemirror-model, -state, -view, -transform, -keymap, -commands | MIT | model, editor |
 | yjs | MIT | project, storage worker |
 | y-prosemirror 1.x | MIT | editor, storage worker |
+| y-protocols | MIT | required peer of y-prosemirror; not imported directly |
 | @sqlite.org/sqlite-wasm | Apache-2.0; SQLite is public domain | storage worker |
 | fractional-indexing | CC0-1.0 | model (order keys) |
 | diff | BSD-3-Clause | snapshots (compare) |

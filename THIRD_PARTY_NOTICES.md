@@ -13,6 +13,22 @@ Fjäder is licensed under AGPL-3.0 (see `LICENSE`). This repository also contain
 
 betterfountain (`src/pdf/liner.ts`, MIT, commit `4f109ec1`) was read and compared with afterwriting's liner during spike C; no code was taken from it.
 
+## Packages bundled into the built app
+
+The production build bundles these npm packages (the runtime dependencies in `package.json` and the packages they depend on). Versions are pinned in `bun.lock`. Packages loaded on demand are added here when they are added to `package.json`.
+
+| Package | Licence | Copyright |
+|---|---|---|
+| react, react-dom, scheduler | MIT | Copyright (c) Meta Platforms, Inc. and affiliates |
+| prosemirror-model, prosemirror-state, prosemirror-view, prosemirror-transform, prosemirror-keymap, prosemirror-commands | MIT | Copyright (C) 2015-2017 by Marijn Haverbeke and others |
+| orderedmap, w3c-keyname | MIT | Copyright (C) 2016 by Marijn Haverbeke and others |
+| yjs | MIT | Copyright (c) 2023 Kevin Jahns; Chair of Computer Science 5 (Databases & Information Systems), RWTH Aachen University, Germany |
+| y-prosemirror, y-protocols, lib0 | MIT | Copyright (c) 2019 Kevin Jahns |
+| isomorphic.js | MIT | Copyright (c) 2020 Kevin Jahns |
+| fractional-indexing | CC0-1.0 | dedicated to the public domain by its author |
+
+The MIT licence text below applies to every MIT package in this table, with the copyright lines given here.
+
 ## Bundled fonts
 
 | Item | Where in this repository | Source | Licence |
@@ -25,7 +41,7 @@ betterfountain (`src/pdf/liner.ts`, MIT, commit `4f109ec1`) was read and compare
 
 ## MIT licence text
 
-The following applies to the afterwriting-labs and aw-parser code listed above, with the copyright lines given there.
+The following applies to the afterwriting-labs and aw-parser code and to the MIT packages listed above, with the copyright lines given there.
 
 ```
 Permission is hereby granted, free of charge, to any person obtaining a copy

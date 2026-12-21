@@ -11,6 +11,12 @@ export const en = {
 	'project.loading': 'Opening project {id}…',
 	'dialog.close': 'Close',
 	'toast.dismiss': 'Dismiss',
+	'block.paragraph': 'Paragraph',
+	'block.heading1': 'Heading 1',
+	'block.heading2': 'Heading 2',
+	'block.heading3': 'Heading 3',
+	'block.blockquote': 'Block quote',
+	'block.scene_break': 'Scene break',
 } as const
 
 export type MessageKey = keyof typeof en
