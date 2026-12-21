@@ -36,12 +36,12 @@ Variant 1 is out in any case: its typing cost is in the browser's own editing co
 
 ## 2. Method, and what it can and cannot show
 
-- **Host:** Raspberry Pi 5 Model B (4 cores, 8 GB), Debian 13, arm64. All browser processes of a run share a CPU cap with every other workload on the host. Each result file records the load average and how long the shared CPU group was throttled during the run; the run-conditions table in section 3 shows both.
+- **Host:** a small arm64 single-board computer (4 cores, 8 GB), Debian 13. All browser processes of a run share a CPU cap with every other workload on the host. Each result file records the load average and how long the shared CPU group was throttled during the run; the run-conditions table in section 3 shows both.
 - **Browsers:** Playwright 1.64.1. Chromium 156.0.8078.4 (headless shell). WebKit 27.2 (the WPE build Playwright ships for Linux).
-- **WebKit did not install cleanly.** The host lacks three system libraries (`libharfbuzz-icu0`, `libmanette-0.2-0`, `libhyphen0`). I did not install system packages. I downloaded those three Debian packages with `apt-get download`, unpacked them into `~/.cache/spike-a-webkit-libs/`, and linked the libraries into the WebKit bundle's own `sys/lib` directory in the Playwright cache. WebKit then runs. This WebKit is not Safari: it shares the engine core (DOM, editing, layout, JavaScript) but not the iOS text input, scrolling, compositing or memory behaviour.
+- **WebKit did not install cleanly.** The host lacks three system libraries (`libharfbuzz-icu0`, `libmanette-0.2-0`, `libhyphen0`). I did not install system packages. I downloaded those three Debian packages with `apt-get download`, unpacked them into a cache directory of the user running the tests, and linked the libraries into the WebKit bundle's own `sys/lib` directory in the Playwright cache. WebKit then runs. This WebKit is not Safari: it shares the engine core (DOM, editing, layout, JavaScript) but not the iOS text input, scrolling, compositing or memory behaviour.
 - **Page:** production build (`vite build`), served from `127.0.0.1`. Viewport 390 x 844 CSS px, device pixel ratio 2, touch enabled; Chromium also in mobile emulation.
 - **CPU throttling:** Chromium only, through the DevTools protocol, at 4x as the spec asks, and also at 1x. WebKit automation has no CPU throttle, so WebKit runs at 1x only.
-- **How fast is 1x here?** One Pi 5 core is, by my recollection of public single-core benchmarks (not measured here, not checked), in the class of a 2022 mid-range Android phone and roughly a third of an iPhone 12. If that is right, **1x on this host is already close to the Android target, and 4x is far slower than any phone in the budget's target class.** The spec's "throttled four times" assumes a desktop CPU. Read the 4x column as a pessimistic bound, not as the phone.
+- **How fast is 1x here?** One core of this host is, by my recollection of public single-core benchmarks (not measured here, not checked), in the class of a 2022 mid-range Android phone and roughly a third of an iPhone 12. If that is right, **1x on this host is already close to the Android target, and 4x is far slower than any phone in the budget's target class.** The spec's "throttled four times" assumes a desktop CPU. Read the 4x column as a pessimistic bound, not as the phone.
 - **Keystroke latency:** 500 characters typed through the browser's real key event path (`keyboard.type`, 80 ms between keys), once in the middle of the 500-word scene and once in the middle of the 10,000-word scene. Two measures:
   - *Frame measure* (all browsers): from the key event's timestamp to the first frame produced after the editor applied the text (`requestAnimationFrame`, then a task). This is also what the on-screen readout shows.
   - *Event Timing API* (both browsers have it): per keystroke, the latest presentation time of its events. The API does not report events under 16 ms and rounds to 8 ms.
@@ -358,7 +358,7 @@ No Tiptap, no collaboration library, no storage.
 cd spikes/a
 bun install
 bun run build          # production build into dist/
-bun run serve          # serves dist/ on http://127.0.0.1:4317
+bun run serve          # serves dist/ on a local port (printed on start)
 ```
 
 Measurements (each starts its own static server on a free port; run one at a time):
@@ -377,4 +377,4 @@ Page options: `?v=1|2|3`, `&autoload=1` (load at once), `&fresh=1` (ignore the s
 Side effects on the build host, outside the repository:
 
 - `playwright install webkit` downloaded WebKit build 2370 into the shared Playwright cache, and Playwright's own clean-up removed browser builds that no installed project referenced any more (`chromium-1243`, `chromium_headless_shell-1243`, `webkit-2359`). A project that needs them gets them back with its own `playwright install`.
-- Three library files are linked into `~/.cache/ms-playwright/webkit-2370/minibrowser-wpe/sys/lib/` from `~/.cache/spike-a-webkit-libs/`. Removing either directory undoes it.
+- Three library files are linked into the Playwright cache's `webkit-2370/minibrowser-wpe/sys/lib/` from the separate directory they were unpacked into. Removing either directory undoes it.

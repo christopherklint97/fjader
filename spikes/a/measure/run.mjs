@@ -401,7 +401,7 @@ const report = {
   browserVersion: browser.version(),
   cpuThrottle: browserName === 'chromium' ? throttle : 'not available',
   viewport: PHONE,
-  host: { model: (() => { try { return fs.readFileSync('/proc/device-tree/model', 'utf8').replace(/\0/g, '') } catch { return os.hostname() } })(), cpus: os.cpus().length, arch: os.arch(), loadAverageStart: loadAverage() },
+  host: { model: process.env.HOST_MODEL || 'unspecified', cpus: os.cpus().length, arch: os.arch(), loadAverageStart: loadAverage() },
   typing: { chars: TYPE_CHARS, delayMs: TYPE_DELAY },
   variants: {},
 }
