@@ -75,6 +75,15 @@ Rules:
 - Each scene's `Y.UndoManager` tracks the binding's origin and `edit`, not `structure` or `load`, with a capture timeout of 500 ms. The `UndoCoordinator` follows section 8.5: entries on `stack-item-added` only, `stopCapturing()` on the other managers when the edited scene changes, and an asynchronous `group`.
 - `project.close()`, and the callbacks this package registers with `onHidden` and `beforeReload` (`platform/lifecycle.ts`), call `storage.flush()`.
 
+**Additions to the interfaces of `architecture.md` sections 7 and 8.5.** Nothing there changes; these members are added, in `src/project/types.ts`:
+
+- `SceneStore.mount(sceneId, editor: MountedScene): () => void`. A pane registers the editor of a mounted scene; `apply` with origin `edit` on that scene calls `editor.apply(edit)` so the change runs through the editor. Origin `structure` never goes through the editor (the binding's own transactions are tracked by the undo manager); it is written to the `Y.Doc` with the binding's `updateYFragment`, which the mounted editor then shows.
+- `SceneStore.saveProblem()`: what lies behind `saveState() === 'error'` (`retrying`, `invalid` with the scene ids, or `stopped`), for the notice of section 12.
+- `SceneStore.onChange(listener)`, `liveStats(sceneId)`, `loadedTexts()`: what the ProjectStore's live statistics and the "not being saved" download read.
+- `SceneStore.drop(sceneIds)` (documents destroyed and held updates dropped, before a purge) and `destroy()`.
+- `Navigator.subscribe(listener)`: called after `goTo`, `back` and `forward`, so that back and forward buttons can follow `canGoBack` and `canGoForward`.
+- `createProject(storage, meta, options)` in `src/project/project.ts` builds the four stores over a storage client that is already open; `openProject` calls it, and unit tests call it with the memory client.
+
 **Screens and regions**, in `src/app/`:
 
 - `LibraryScreen.tsx`, including "Restore from backup", which calls `open({ projectId: newProjectId(), importFrom, importTitle })` with the "(restored <date>)" title, so that the rename does not count as a change since the backup. It has two empty places filled later: `features/import/ImportEntry.tsx` (package 15) and `features/backup/StorageSettingsEntry.tsx` (package 13).
