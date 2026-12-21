@@ -4,7 +4,7 @@
 // It installs its build completely or not at all, waits until a page tells it to activate (except
 // on the very first install), serves the files of its own build only, and deletes every other
 // build's cache when it activates.
-import { installBuild, removeStaleCaches, respond, type WorkerEnv } from './worker'
+import { activateBuild, handles, installBuild, respond, type WorkerEnv } from './worker'
 
 declare const __PRECACHE__: readonly string[]
 
@@ -23,7 +23,7 @@ interface ExtendableMessageEvent extends ExtendableEvent {
 	readonly source: { postMessage(message: unknown): void } | null
 }
 interface WorkerScope {
-	readonly registration: { readonly scope: string }
+	readonly registration: { readonly scope: string; unregister(): Promise<boolean> }
 	readonly caches: CacheStorage
 	readonly clients: { claim(): Promise<void> }
 	fetch: typeof fetch
@@ -50,16 +50,17 @@ worker.addEventListener('install', (event) => {
 })
 
 worker.addEventListener('activate', (event) => {
-	event.waitUntil(removeStaleCaches(env).then(() => worker.clients.claim()))
+	// A build whose files are gone and cannot be fetched again must not take control: it removes
+	// itself, and the next page load starts from the network.
+	event.waitUntil(
+		activateBuild(env).then((ok) =>
+			ok ? worker.clients.claim() : worker.registration.unregister().then(() => {}),
+		),
+	)
 })
 
 worker.addEventListener('fetch', (event) => {
-	if (event.request.method !== 'GET') return
-	const url = new URL(event.request.url)
-	if (url.origin !== new URL(env.scope).origin) return
-	event.respondWith(
-		respond(env, event.request).then((response) => response ?? fetch(event.request)),
-	)
+	if (handles(env, event.request)) event.respondWith(respond(env, event.request))
 })
 
 worker.addEventListener('message', (event) => {

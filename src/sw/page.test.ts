@@ -200,7 +200,14 @@ describe('a waiting build', () => {
 		s.install('bbb2222')
 		s.document.hide()
 		await tick(50)
-		expect(s.log).toEqual(['flush start', 'flush end', 'activate bbb2222', 'reload'])
+		expect(s.log).toEqual([
+			'flush start',
+			'flush end',
+			'activate bbb2222',
+			'flush start',
+			'flush end',
+			'reload',
+		])
 	})
 
 	test('is applied at once when no project is open', async () => {
@@ -209,7 +216,14 @@ describe('a waiting build', () => {
 		await tick(10)
 		s.install('bbb2222')
 		await tick(50)
-		expect(s.log).toEqual(['flush start', 'flush end', 'activate bbb2222', 'reload'])
+		expect(s.log).toEqual([
+			'flush start',
+			'flush end',
+			'activate bbb2222',
+			'flush start',
+			'flush end',
+			'reload',
+		])
 	})
 
 	test('is applied when the project is closed', async () => {
@@ -221,7 +235,14 @@ describe('a waiting build', () => {
 		expect(s.log).toEqual([])
 		s.setOpen(false)
 		await tick(60)
-		expect(s.log).toEqual(['flush start', 'flush end', 'activate bbb2222', 'reload'])
+		expect(s.log).toEqual([
+			'flush start',
+			'flush end',
+			'activate bbb2222',
+			'flush start',
+			'flush end',
+			'reload',
+		])
 	})
 
 	test('a waiting worker found at registration counts', async () => {
@@ -265,7 +286,14 @@ describe('applyUpdate', () => {
 		await tick(20)
 		expect(s.log).toEqual(['flush start'])
 		await tick(80)
-		expect(s.log).toEqual(['flush start', 'flush end', 'activate bbb2222', 'reload'])
+		expect(s.log).toEqual([
+			'flush start',
+			'flush end',
+			'activate bbb2222',
+			'flush start',
+			'flush end',
+			'reload',
+		])
 	})
 
 	test('reloads after the time limit when the new worker never takes control', async () => {
@@ -278,7 +306,19 @@ describe('applyUpdate', () => {
 		await tick(100)
 		expect(s.log).toEqual(['flush start', 'flush end'])
 		await tick(TIMINGS.takeoverMs)
-		expect(s.log).toEqual(['flush start', 'flush end', 'reload'])
+		expect(s.log).toEqual(['flush start', 'flush end', 'flush start', 'flush end', 'reload'])
+	})
+
+	test('flushes again after the new worker took over, so text typed meanwhile is saved', async () => {
+		const s = setup()
+		s.start(true)
+		await tick(10)
+		s.install('bbb2222')
+		void s.updates.apply()
+		await tick(50)
+		const activated = s.log.indexOf('activate bbb2222')
+		expect(activated).toBeGreaterThan(0)
+		expect(s.log.slice(activated + 1)).toEqual(['flush start', 'flush end', 'reload'])
 	})
 
 	test('runs once when called twice', async () => {

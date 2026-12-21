@@ -8,7 +8,9 @@
 		<script>
 			// Last line of defence (architecture.md section 11): when a same-origin script or
 			// stylesheet of this page fails to load, or a lazy chunk fails to load, reload once.
-			// A reload within 30 seconds of the previous one is not repeated.
+			// A reload within 30 seconds of the previous one is not repeated. Once the app has
+			// started, it reloads through the app (window.__fjader, src/sw/page.ts), which saves
+			// first.
 			;(() => {
 				const KEY = 'fjader-recovery'
 				const recover = () => {
@@ -18,7 +20,9 @@
 					} catch {
 						return
 					}
-					location.reload()
+					const app = window.__fjader
+					if (app) app.reloadApp()
+					else location.reload()
 				}
 				const ours = (url) => {
 					try {

@@ -89,9 +89,13 @@ test('2 and 3. with a project open, B waits behind the notice; hiding the page a
 }) => {
 	test.setTimeout(90_000)
 	await openOnA(page, server, documents, PROJECT)
+	const mainTop = async () => (await page.locator('main').boundingBox())?.y
+	const before = await mainTop()
 	await installB(page, server)
 	const notice = page.getByRole('status').filter({ hasText: NOTICE })
 	await expect(notice).toBeVisible()
+	// The notice neither covers nor moves the content.
+	expect(await mainTop()).toBe(before)
 	await expect(page.getByRole('button', { name: 'Update now' })).toBeVisible()
 	// The notice does not take focus and passes axe.
 	expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true)
@@ -209,12 +213,21 @@ test.describe('two windows', () => {
 		const other = await context.newPage()
 		await other.goto(server.url + PROJECT)
 		await controlled(other)
-		// A stand-in for the editor: every keystroke is kept in sessionStorage, which survives the
-		// reload, so a key lost to the reload would show.
+		// A stand-in for the editor and its storage: the text is saved only by a beforeReload
+		// callback, which takes a while, as a real flush does. sessionStorage survives the reload,
+		// so a key lost to the reload, or a reload that does not wait for the save, would show.
 		await other.evaluate(() => {
 			const box = document.createElement('textarea')
 			box.setAttribute('aria-label', 'Text')
-			box.addEventListener('input', () => sessionStorage.setItem('typed', box.value))
+			const app = (
+				window as unknown as {
+					__fjader: { beforeReload: (fn: () => Promise<void>) => () => void }
+				}
+			).__fjader
+			app.beforeReload(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 200))
+				sessionStorage.setItem('typed', box.value)
+			})
 			document.querySelector('main')?.append(box)
 			box.focus()
 		})
@@ -259,18 +272,72 @@ test('9. a first visit whose worker installs a newer build reloads onto it befor
 test.describe('without a service worker', () => {
 	test.use({ serviceWorkers: 'block' })
 
+	/** Loads of the document, counted at the server: a load that fails may reload before its
+	 * DOMContentLoaded, so the in-page record can miss it. */
+	const loadsOf = (server: TestServer) => async () =>
+		(await server.requests()).filter((p) => p === '/').length
+
+	/** Adds a script that fails to load to the page. */
+	const failScript = (page: Page) =>
+		page.evaluate(() => {
+			const script = document.createElement('script')
+			script.src = `./assets/missing-${Date.now()}.js`
+			document.head.append(script)
+		})
+
 	test('10. a script that fails to load reloads the page once, and not again within 30 seconds', async ({
 		page,
 		server,
 	}) => {
+		test.setTimeout(90_000)
 		await server.fault(server.a.entry, '404')
 		await page.goto(server.url)
-		// Count the loads of the document at the server: the first load may reload before its
-		// DOMContentLoaded, so the in-page record can miss it.
-		const loads = async () => (await server.requests()).filter((p) => p === '/').length
+		const loads = loadsOf(server)
 		await expect.poll(loads).toBe(2)
-		await page.waitForTimeout(5000)
+		const guard = Number(await page.evaluate(() => sessionStorage.getItem('fjader-recovery')))
+		expect(guard).toBeGreaterThan(0)
+		// More failures within the 30 seconds: no reload.
+		for (const at of [5_000, 27_000]) {
+			await page.waitForTimeout(Math.max(0, guard + at - Date.now()))
+			await failScript(page)
+			await page.waitForTimeout(1000)
+			expect(await loads()).toBe(2)
+		}
+		// After them, a failure reloads again.
+		await page.waitForTimeout(Math.max(0, guard + 31_000 - Date.now()))
+		await failScript(page)
+		await expect.poll(loads).toBe(3)
+	})
+
+	test('10. a lazy chunk that fails to load reloads once, through the app, which saves first', async ({
+		page,
+		server,
+	}) => {
+		await page.goto(server.url)
+		await expect(page.getByRole('heading', { level: 2, name: 'Library' })).toBeVisible()
+		const loads = loadsOf(server)
+		expect(await loads()).toBe(1)
+		await page.evaluate(() => {
+			const app = (
+				window as unknown as {
+					__fjader: { beforeReload: (fn: () => Promise<void>) => () => void }
+				}
+			).__fjader
+			app.beforeReload(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 200))
+				sessionStorage.setItem('saved', 'yes')
+			})
+			const chunk = `./assets/missing-chunk-${Date.now()}.js`
+			void import(/* @vite-ignore */ chunk)
+		})
+		await expect.poll(loads).toBe(2)
+		await expect(page.getByRole('heading', { level: 2, name: 'Library' })).toBeVisible()
+		expect(await page.evaluate(() => sessionStorage.getItem('saved'))).toBe('yes')
+		// A second failure within 30 seconds does not reload.
+		await page.evaluate(() => {
+			void import(/* @vite-ignore */ `./assets/missing-chunk-${Date.now()}.js`)
+		})
+		await page.waitForTimeout(2000)
 		expect(await loads()).toBe(2)
-		expect(await page.evaluate(() => sessionStorage.getItem('fjader-recovery'))).toMatch(/^\d+$/)
 	})
 })

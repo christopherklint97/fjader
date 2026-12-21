@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test'
-import { installBuild, removeStaleCaches, respond, type WorkerEnv } from './worker'
+import {
+	activateBuild,
+	cacheComplete,
+	handles,
+	installBuild,
+	removeStaleCaches,
+	respond,
+	type WorkerEnv,
+} from './worker'
 
 const SCOPE = 'https://example.test/'
 const ID = 'bbb2222'
@@ -80,7 +88,7 @@ describe('installBuild', () => {
 		expect([...caches.store.keys()]).toEqual([`fjader-${ID}`])
 		const entries = caches.store.get(`fjader-${ID}`)
 		expect([...(entries?.keys() ?? [])].sort()).toEqual(
-			PRECACHE.map((file) => `${SCOPE}${file}`).sort(),
+			[...PRECACHE.map((file) => `${SCOPE}${file}`), `${SCOPE}__fjader-installed`].sort(),
 		)
 		expect(await entries?.get(`${SCOPE}index.html`)?.text()).toBe(shell(ID))
 		// Past the HTTP cache, and index.html with the build id in the query.
@@ -142,16 +150,79 @@ describe('installBuild', () => {
 		await expect(installBuild(env)).rejects.toThrow('quota')
 		expect(caches.store.size).toBe(0)
 	})
+
+	test('fails and stores nothing when the network drops in the middle of the install', async () => {
+		let served = 0
+		const { env, caches } = envFor(good)
+		const fetchGood = env.fetch
+		env.fetch = async (input, init) => {
+			// The first files arrive; the third request fails after a delay, as an aborted
+			// connection does.
+			if (++served === 3) {
+				await Bun.sleep(5)
+				throw new TypeError('network connection was lost')
+			}
+			return fetchGood(input, init)
+		}
+		await expect(installBuild(env)).rejects.toThrow('network connection was lost')
+		expect(caches.store.size).toBe(0)
+	})
 })
 
-describe('removeStaleCaches', () => {
-	test('leaves only the own cache and caches that are not Fjäder caches', async () => {
+describe('removeStaleCaches and activateBuild', () => {
+	/** A cache for build id with the install stamp at. */
+	async function stamped(caches: CacheStorage, id: string, at: number) {
+		const cache = await caches.open(`fjader-${id}`)
+		await cache.put(`${SCOPE}__fjader-installed`, new Response(String(at)))
+	}
+
+	test('deletes older builds and unstamped Fjäder caches, keeps others', async () => {
 		const caches = fakeCaches()
-		for (const name of [`fjader-${ID}`, 'fjader-aaa1111', 'fjader-ccc3333', 'someone-else']) {
-			await caches.open(name)
-		}
-		await removeStaleCaches({ buildId: ID, caches })
+		await stamped(caches, ID, 2000)
+		await stamped(caches, 'aaa1111', 1000)
+		await caches.open('fjader-ccc3333')
+		await caches.open('someone-else')
+		await removeStaleCaches({ buildId: ID, caches, scope: SCOPE })
 		expect([...caches.store.keys()].sort()).toEqual([`fjader-${ID}`, 'someone-else'])
+	})
+
+	test('keeps the cache of a build installed after this one', async () => {
+		const caches = fakeCaches()
+		await stamped(caches, ID, 2000)
+		await stamped(caches, 'ddd4444', 3000)
+		await removeStaleCaches({ buildId: ID, caches, scope: SCOPE })
+		expect([...caches.store.keys()].sort()).toEqual([`fjader-${ID}`, 'fjader-ddd4444'])
+	})
+
+	test('activates a complete build and removes the older one', async () => {
+		const { env, caches } = envFor(good)
+		await stamped(caches, 'aaa1111', 1)
+		await installBuild(env)
+		expect(await cacheComplete(env)).toBe(true)
+		expect(await activateBuild(env)).toBe(true)
+		expect([...caches.store.keys()]).toEqual([`fjader-${ID}`])
+	})
+
+	test('installs a lost cache again before taking control', async () => {
+		const { env, caches } = envFor(good)
+		await installBuild(env)
+		caches.store.get(`fjader-${ID}`)?.delete(`${SCOPE}assets/index.css`)
+		expect(await cacheComplete(env)).toBe(false)
+		expect(await activateBuild(env)).toBe(true)
+		expect(await cacheComplete(env)).toBe(true)
+	})
+
+	test('refuses to activate when the lost cache cannot be fetched again', async () => {
+		const { env, caches } = envFor(good)
+		await installBuild(env)
+		caches.store.delete(`fjader-${ID}`)
+		await stamped(caches, 'aaa1111', 1)
+		// The server has moved on to another build.
+		env.fetch = async () =>
+			new Response(shell('eee5555'), { headers: { 'Content-Type': 'text/html' } })
+		expect(await activateBuild(env)).toBe(false)
+		// The older build's cache is left alone.
+		expect([...caches.store.keys()]).toEqual(['fjader-aaa1111'])
 	})
 })
 
@@ -168,11 +239,20 @@ describe('respond', () => {
 		return request
 	}
 
-	test('a navigation gets the cached shell without a network request', async () => {
+	test('a navigation to the root or index.html gets the cached shell without a network request', async () => {
 		const { env, requests } = await installed()
-		const response = await respond(env, get('./#/p/x', 'navigate'))
-		expect(await response?.text()).toBe(shell(ID))
+		for (const path of ['./#/p/x', './index.html?a=1']) {
+			const request = get(path, 'navigate')
+			expect(handles(env, request)).toBe(true)
+			expect(await (await respond(env, request)).text()).toBe(shell(ID))
+		}
 		expect(requests).toEqual([])
+	})
+
+	test('a navigation to another path is left to the browser', async () => {
+		const { env } = await installed()
+		expect(handles(env, get('./x/y', 'navigate'))).toBe(false)
+		expect(handles(env, get('./assets/index-b.js', 'navigate'))).toBe(false)
 	})
 
 	test('a precached file comes from the cache, ignoring its query', async () => {
@@ -190,7 +270,9 @@ describe('respond', () => {
 
 	test("another origin's request is left to the browser", async () => {
 		const { env, requests } = await installed()
-		expect(await respond(env, new Request('https://other.test/x.js'))).toBeNull()
+		expect(handles(env, new Request('https://other.test/x.js'))).toBe(false)
+		expect(handles(env, new Request(`${SCOPE}x`, { method: 'POST' }))).toBe(false)
+		expect(handles(env, get('./x.js'))).toBe(true)
 		expect(requests).toEqual([])
 	})
 

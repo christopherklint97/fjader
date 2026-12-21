@@ -2,7 +2,7 @@
 // a new build, applies a waiting one at a moment that cannot interrupt typing, and reloads a page
 // whose controlling worker belongs to another build.
 import { BUILD_ID } from '../platform/build'
-import { onHidden, runBeforeReload } from '../platform/lifecycle'
+import { beforeReload, onHidden, reloadApp, runBeforeReload } from '../platform/lifecycle'
 
 export interface UpdateTimings {
 	/** How long the document must be free of typing before a page on another build reloads. */
@@ -87,13 +87,19 @@ export function createUpdates(env: UpdateEnv): Updates {
 			if (worker && container && worker.state === 'installed') {
 				const takenOver = new Promise<void>((resolve) => {
 					const timer = setTimeout(resolve, timings.takeoverMs)
-					container.addEventListener('controllerchange', () => {
-						clearTimeout(timer)
-						resolve()
-					})
+					container.addEventListener(
+						'controllerchange',
+						() => {
+							clearTimeout(timer)
+							resolve()
+						},
+						{ once: true },
+					)
 				})
 				worker.postMessage({ type: 'activate' })
 				await takenOver
+				// Text typed while the new worker took over is saved too.
+				await env.runBeforeReload()
 			}
 			env.reload()
 			return new Promise<never>(() => {})
@@ -179,7 +185,8 @@ export function createUpdates(env: UpdateEnv): Updates {
 	async function checkController(): Promise<void> {
 		const controller = container?.controller
 		if (!controller || mismatch || applying) return
-		const id = await askBuildId(controller)
+		// A worker that is starting up may miss the first question: ask once more.
+		const id = (await askBuildId(controller)) ?? (await askBuildId(controller))
 		if (id === null || id === env.buildId || mismatch) return
 		mismatch = true
 		notify()
@@ -260,8 +267,16 @@ function updates(): Updates {
 	return instance
 }
 
+/** What the inline recovery script in index.html calls instead of location.reload(), so that a
+ * recovery reload flushes storage like any other: `window.__fjader.reloadApp()`. */
+export interface PageHooks {
+	reloadApp: () => Promise<never>
+	beforeReload: (fn: () => Promise<void>) => () => void
+}
+
 /** Registers the service worker and runs the update flow for this page. */
 export function startUpdates(opts: { projectOpen: () => boolean }): void {
+	;(window as unknown as { __fjader?: PageHooks }).__fjader = { reloadApp, beforeReload }
 	updates().start(opts)
 }
 

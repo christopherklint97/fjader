@@ -114,10 +114,16 @@ describe('route', () => {
 	const precache = ['index.html', 'assets/index-1a2b.js', 'manifest.webmanifest']
 	const at = (path: string) => new URL(path, scope)
 
-	test('every navigation in scope gets the shell', () => {
+	test('a navigation to the scope root or index.html gets the shell', () => {
 		expect(route(at('./'), 'navigate', scope, precache)).toBe('shell')
+		expect(route(at('./?x=1#/p/a'), 'navigate', scope, precache)).toBe('shell')
 		expect(route(at('./index.html?x=1#/p/a'), 'navigate', scope, precache)).toBe('shell')
-		expect(route(at('./somewhere/else'), 'navigate', scope, precache)).toBe('shell')
+	})
+
+	test('a navigation to any other path goes to the network, where relative URLs resolve', () => {
+		expect(route(at('./somewhere/else'), 'navigate', scope, precache)).toBe('network')
+		expect(route(at('./x/y'), 'navigate', scope, precache)).toBe('network')
+		expect(route(at('./assets/index-1a2b.js'), 'navigate', scope, precache)).toBe('network')
 	})
 
 	test('a listed file comes from the cache, whatever its query', () => {

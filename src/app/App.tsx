@@ -26,8 +26,8 @@ export function App() {
 					<h1 className="fj-topbar__title">
 						<a href={routeHref({ screen: 'library' })}>{t('app.name')}</a>
 					</h1>
+					<UpdateNotice />
 				</header>
-				<UpdateNotice />
 				{route.screen === 'project' ? (
 					<ProjectScreen key={route.projectId} projectId={route.projectId} />
 				) : (

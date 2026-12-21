@@ -59,9 +59,10 @@ export function staleCaches(names: string[], buildId: string): string[] {
 	return names.filter((name) => name.startsWith(CACHE_PREFIX) && name !== own)
 }
 
-/** How the worker answers a request. 'shell': index.html from its own cache (any navigation in
- * scope); 'precached': the file from its own cache; 'network': passed to the network uncached
- * (same origin) or not handled at all (another origin). */
+/** How the worker answers a request. 'shell': index.html from its own cache (a navigation to the
+ * scope root or to index.html); 'precached': the file from its own cache; 'network': passed to
+ * the network (same origin) or not handled at all (another origin, or a navigation to any other
+ * path, where the build's relative URLs would not resolve). */
 export function route(
 	url: URL,
 	mode: RequestMode,
@@ -70,7 +71,7 @@ export function route(
 ): 'shell' | 'precached' | 'network' {
 	const base = new URL(scope)
 	if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname)) return 'network'
-	if (mode === 'navigate') return 'shell'
 	const relative = url.pathname.slice(base.pathname.length)
+	if (mode === 'navigate') return relative === '' || relative === SHELL ? 'shell' : 'network'
 	return relative !== '' && precache.includes(relative) ? 'precached' : 'network'
 }
