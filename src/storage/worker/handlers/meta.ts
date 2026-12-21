@@ -116,7 +116,7 @@ export const metaHandlers = {
 		const keys = Object.keys(patch) as Key[]
 		for (const key of keys) {
 			if (FIXED.includes(key)) throw failure('invalid', `${key} cannot be changed`)
-			if (!(key in COLUMNS)) throw failure('invalid', `unknown setting ${key}`)
+			if (!Object.hasOwn(COLUMNS, key)) throw failure('invalid', `unknown setting ${key}`)
 		}
 		if (keys.length === 0) return
 		await ctx.db.transaction(async () => {
@@ -127,6 +127,9 @@ export const metaHandlers = {
 				await ctx.markChanged()
 			}
 		})
-		if (keys.includes('title')) await ctx.writeInfo()
+		if (keys.includes('title')) {
+			// The change is committed; info.json is rewritten again at the next flush or close.
+			await ctx.writeInfo().catch(() => {})
+		}
 	},
 }

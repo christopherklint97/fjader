@@ -18,6 +18,8 @@ export interface WorkerOptions {
 	/** Compact a scene when its log reaches this many updates or bytes (section 6.5). */
 	compactCount: number
 	compactBytes: number
+	/** Run the session's integrity check this long after open, once writes are idle (section 12). */
+	checkAfterMs: number
 	/** Called with the duration of every committed write batch, in ms (budget tests). */
 	onBatch?: (ms: number) => void
 }
@@ -28,6 +30,7 @@ export const DEFAULT_OPTIONS: WorkerOptions = {
 	retryMs: 250,
 	compactCount: 200,
 	compactBytes: 32 * 1024,
+	checkAfterMs: 5000,
 }
 
 export interface Ctx {

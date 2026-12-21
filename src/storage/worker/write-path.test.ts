@@ -204,6 +204,113 @@ describe('write path', () => {
 		expect(await logCount(t, a.id)).toBe(1)
 		expect(await logCount(t, b.id)).toBe(1)
 	})
+
+	test('invalid, then a later seq: refused until the scene is opened again, never past a gap', async () => {
+		const t = start({ ...FAST, batchMs: 30 })
+		const { scene, doc } = await createProject(t)
+		const typist = new Typist(scene.id, doc)
+		const u1 = typist.type('one ')
+		t.append(scene.id, u1.seq, u1.bytes)
+		await t.until((e) => e.type === 'durable' && e.seq === 1)
+		const u2 = typist.type('two ')
+		const u3 = typist.type('three ')
+		t.events.length = 0
+		t.append(scene.id, u1.seq, u2.bytes) // forged: other bytes under seq 1
+		t.append(scene.id, u2.seq, u2.bytes)
+		t.append(scene.id, u3.seq, u3.bytes)
+		await t.until((e) => e.type === 'write-error')
+		t.events.length = 0
+		const u4 = typist.type('four ')
+		t.append(scene.id, u4.seq, u4.bytes)
+		await t.until((e) => e.type === 'write-error')
+		expect(t.events.some((e) => e.type === 'durable')).toBe(false)
+		expect(await rows(t, 'SELECT seq FROM doc_update WHERE scene_id = ?', [scene.id])).toEqual([
+			[1],
+		])
+
+		// Opened again, the scene takes updates that follow what is stored, and refuses a gap.
+		await t.call('openDocs', [scene.id])
+		t.events.length = 0
+		t.append(scene.id, u4.seq, u4.bytes)
+		const gap = await t.until((e) => e.type === 'write-error')
+		expect(gap).toMatchObject({ error: { code: 'invalid' }, sceneId: scene.id })
+		await t.call('openDocs', [scene.id])
+		t.events.length = 0
+		for (const u of [u2, u3, u4]) t.append(scene.id, u.seq, u.bytes)
+		await t.until((e) => e.type === 'durable' && e.seq === 4)
+		expect(t.events.some((e) => e.type === 'write-error')).toBe(false)
+	})
+
+	test('bytes that are not a document update are invalid and never stored', async () => {
+		const t = start({ ...FAST, batchMs: 30 })
+		const { scene } = await createProject(t)
+		t.append(scene.id, 1, new Uint8Array([1, 2, 3]))
+		const error = await t.until((e) => e.type === 'write-error')
+		expect(error).toMatchObject({ error: { code: 'invalid' }, sceneId: scene.id })
+		expect(await logCount(t, scene.id)).toBe(0)
+	})
+
+	test('an update sent after createNodes is stored, though a commit was waiting in the chain', async () => {
+		// A request that waits inside the chain until released.
+		let release = () => {}
+		let gate: Promise<void> | null = null
+		env.wrap = (db) => ({
+			...db,
+			async all(sql, params) {
+				if (gate && sql.includes('FROM meta')) {
+					const waiting = gate
+					gate = null
+					await waiting
+				}
+				return db.all(sql, params)
+			},
+		})
+		const t = start({ ...FAST, batchMs: 1 })
+		const { scene, doc } = await createProject(t)
+		gate = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		const meta = t.call('getMeta')
+		const ua = new Typist(scene.id, doc).type('busy')
+		t.append(scene.id, ua.seq, ua.bytes)
+		await Bun.sleep(20) // the commit timer has fired; its commit waits behind getMeta
+		const created = node({ id: 'scene-new', kind: 'scene', ord: keyBetween(scene.ord, null) })
+		const create = t.call('createNodes', [created])
+		const ub = new Typist(created.id).type('new scene')
+		t.append(created.id, ub.seq, ub.bytes)
+		release()
+		await Promise.all([meta, create])
+		await t.call('flush')
+		expect(t.events).toContainEqual({ type: 'durable', sceneId: scene.id, seq: 1 })
+		expect(t.events).toContainEqual({ type: 'durable', sceneId: created.id, seq: 1 })
+		expect(t.events.some((e) => e.type === 'discarded')).toBe(false)
+	})
+
+	test('SQLITE_FULL that rolls back the whole batch reports quota and stores no scene alone', async () => {
+		const t = start({ ...FAST, batchMs: 30 })
+		const { scene: a, doc } = await createProject(t)
+		const b = await addScene(t, a, 'scene-b')
+		let full = 1
+		t.faults.failStatement = (sql, params) => {
+			if (sql.startsWith('INSERT INTO doc_update') && params[0] === a.id && full > 0) {
+				full--
+				return 'full'
+			}
+			return false
+		}
+		const ua = new Typist(a.id, doc).type('alpha')
+		const ub = new Typist(b.id).type('beta')
+		t.append(a.id, ua.seq, ua.bytes)
+		t.append(b.id, ub.seq, ub.bytes)
+		const error = await t.until((e) => e.type === 'write-error')
+		expect(error).toMatchObject({ error: { code: 'quota' }, attempts: 1 })
+		expect(error).not.toHaveProperty('sceneId')
+		expect(t.events.some((e) => e.type === 'durable')).toBe(false)
+		await t.until((e) => e.type === 'durable' && e.sceneId === a.id)
+		await t.until((e) => e.type === 'durable' && e.sceneId === b.id)
+		expect(await logCount(t, a.id)).toBe(1)
+		expect(await logCount(t, b.id)).toBe(1)
+	})
 })
 
 describe('compaction', () => {

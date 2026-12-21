@@ -5,8 +5,9 @@ import type { Db, SqlValue } from './db'
 export interface Faults {
 	/** The next this-many outermost commits fail, rolling back everything inside them. */
 	failCommits: number
-	/** A statement for which this returns true fails. */
-	failStatement: ((sql: string, params: SqlValue[]) => boolean) | null
+	/** A statement for which this returns true fails. With 'full' it fails as SQLITE_FULL can:
+	 * SQLite rolls back the whole transaction first. */
+	failStatement: ((sql: string, params: SqlValue[]) => boolean | 'full') | null
 }
 
 export function noFaults(): Faults {
@@ -15,20 +16,28 @@ export function noFaults(): Faults {
 
 export function withFaults(db: Db, faults: Faults): Db {
 	let depth = 0
-	const check = (sql: string, params: SqlValue[] = []) => {
-		if (faults.failStatement?.(sql, params)) throw new Error(`injected failure: ${sql}`)
+	const check = async (sql: string, params: SqlValue[] = []) => {
+		const fail = faults.failStatement?.(sql, params)
+		if (!fail) return
+		if (fail === 'full') {
+			await db.exec('ROLLBACK').catch(() => {})
+			throw Object.assign(new Error(`injected failure: database or disk is full`), {
+				resultCode: 13,
+			})
+		}
+		throw new Error(`injected failure: ${sql}`)
 	}
 	return {
 		async exec(sql) {
-			check(sql)
+			await check(sql)
 			return db.exec(sql)
 		},
 		async run(sql, params) {
-			check(sql, params)
+			await check(sql, params)
 			return db.run(sql, params)
 		},
 		async all(sql, params) {
-			check(sql, params)
+			await check(sql, params)
 			return db.all(sql, params)
 		},
 		async transaction(fn) {

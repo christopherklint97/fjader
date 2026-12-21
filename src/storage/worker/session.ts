@@ -5,7 +5,7 @@ import type { ProjectId } from '../../model/types'
 import type { StorageEvent } from '../protocol'
 import { compactAll } from './compact'
 import type { Ctx, WorkerOptions } from './context'
-import type { Db } from './db'
+import { type Db, scalar } from './db'
 import type { WorkerEnv } from './env'
 import { projectInfo, writeInfo } from './info'
 import { WriteQueue } from './queue'
@@ -15,6 +15,8 @@ export class Session implements Ctx {
 	readonly queue: WriteQueue
 	changes = 0
 	lastChangeAt: number
+	private checkTimer: ReturnType<typeof setTimeout> | null = null
+	private closed = false
 
 	constructor(
 		readonly env: WorkerEnv,
@@ -40,6 +42,29 @@ export class Session implements Ctx {
 		await writeInfo(this.env, await projectInfo(this.db, this.projectId, this.lastChangeAt))
 	}
 
+	/** Section 12: `PRAGMA quick_check` once per session, after the project is open and the
+	 * write queue is idle. A failure is reported as a `write-error` with the code `corrupt`. */
+	scheduleCheck(): void {
+		if (this.closed) return
+		this.checkTimer = setTimeout(() => {
+			this.checkTimer = null
+			if (this.queue.has()) {
+				this.scheduleCheck()
+				return
+			}
+			this.serial(async () => {
+				if (this.closed) return
+				const result = await scalar(this.db, 'PRAGMA quick_check').catch((e) => String(e))
+				if (result === 'ok') return
+				this.emit({
+					type: 'write-error',
+					error: { code: 'corrupt', message: `the database is damaged: ${String(result)}` },
+					attempts: 1,
+				})
+			}).catch(() => {})
+		}, this.options.checkAfterMs)
+	}
+
 	/** Section 6.4, step 5: commit at once, then compact, then rewrite info.json. Rejects when
 	 * updates are left uncommitted. */
 	async flush(): Promise<void> {
@@ -58,6 +83,8 @@ export class Session implements Ctx {
 	 * info.json and releases the lock. Rejects, after closing, when updates were left
 	 * uncommitted. */
 	async close(): Promise<void> {
+		this.closed = true
+		if (this.checkTimer !== null) clearTimeout(this.checkTimer)
 		let failed: unknown = null
 		try {
 			await this.queue.commit()

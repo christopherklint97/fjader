@@ -12,6 +12,7 @@ import { openBunInMemory } from './bun-db'
 import type { Db } from './db'
 import { PRE_MIGRATION_FILE } from './handlers/lifecycle'
 import { MIGRATIONS, type Migration } from './migrate'
+import { OBJECTS_1 } from './migrations/001'
 import { LockTable, type NodeEnv, nodeEnv } from './testing/node-env'
 import { createProject, FAST, startWorker, type TestWorker } from './testing/run'
 import { storedText, Typist } from './testing/typist'
@@ -97,6 +98,54 @@ describe('open', () => {
 		const other = start()
 		expect((await rejection(other.open({ projectId: 'missing' }))).code).toBe('not-found')
 		expect(existsSync(path.join(root, 'projects', 'missing'))).toBe(false)
+	})
+
+	test('a create that stops part way leaves no half-made project', async () => {
+		// The worker dies while creating: nothing cleans up after it.
+		const removeProject = env.removeProject
+		env.removeProject = async () => {}
+		env.wrap = (db) => ({
+			...db,
+			async run(sql, params) {
+				if (sql.startsWith('INSERT INTO node')) throw new Error('killed')
+				return db.run(sql, params)
+			},
+		})
+		const t = start()
+		await rejection(createProject(t))
+		env.removeProject = removeProject
+		env.wrap = null
+		const raw = new Database(env.dbFile('p1'))
+		expect(raw.query('PRAGMA user_version').values()).toEqual([[0]])
+		expect(raw.query('SELECT count(*) FROM sqlite_master').values()).toEqual([[0]])
+		raw.close()
+		// Opening it finds no project and removes what is left.
+		const again = start()
+		expect((await rejection(again.open({ projectId: 'p1' }))).code).toBe('not-found')
+		expect(existsSync(path.join(root, 'projects', 'p1'))).toBe(false)
+	})
+
+	test('quick_check runs once per session when idle; a failure is reported as corrupt', async () => {
+		const checks: string[] = []
+		const t = start({ ...FAST, checkAfterMs: 10 })
+		t.faults.failStatement = (sql) => {
+			if (sql !== 'PRAGMA quick_check') return false
+			checks.push(sql)
+			return checks.length > 1
+		}
+		await createProject(t)
+		await Bun.sleep(60)
+		await t.idle()
+		expect(checks.length).toBe(1)
+		expect(t.events.some((e) => e.type === 'write-error')).toBe(false)
+		await t.call('close')
+
+		const again = start({ ...FAST, checkAfterMs: 10 })
+		again.faults.failStatement = t.faults.failStatement
+		await again.open({ projectId: 'p1' })
+		const error = await again.until((e) => e.type === 'write-error')
+		expect(error).toMatchObject({ error: { code: 'corrupt' }, attempts: 1 })
+		expect(checks.length).toBe(2)
 	})
 
 	test('create rejects an existing project', async () => {
@@ -210,14 +259,17 @@ describe('schema versions', () => {
 
 	const addColumn: Migration = {
 		version: 2,
+		objects: [...OBJECTS_1],
 		up: (db: Db) => db.exec("ALTER TABLE node ADD COLUMN colour TEXT NOT NULL DEFAULT ''"),
 	}
 	const addTable: Migration = {
 		version: 3,
+		objects: [...OBJECTS_1, 'extra'],
 		up: (db: Db) => db.exec('CREATE TABLE extra (id INTEGER PRIMARY KEY)'),
 	}
 	const failing: Migration = {
 		version: 3,
+		objects: [],
 		up: async () => {
 			throw new Error('migration 3 broke')
 		},
@@ -306,6 +358,31 @@ describe('importFrom (13)', () => {
 			'newer-schema',
 		)
 		expect(existsSync(path.join(root, 'projects', 'imp'))).toBe(false)
+	})
+
+	test('a backup with a trigger, a view, an extra or a missing table, or no version is corrupt', async () => {
+		await projectWithText()
+		const tamper = [
+			'CREATE TRIGGER t AFTER INSERT ON node BEGIN DELETE FROM node; END',
+			'CREATE VIEW v AS SELECT 1',
+			'CREATE TABLE extra (x)',
+			'DROP TABLE bookmark',
+			'PRAGMA user_version = 0',
+		]
+		const raw = new Database(env.dbFile('p1'))
+		raw.run('PRAGMA journal_mode=delete') // a file in memory cannot be in WAL mode
+		const intact = raw.serialize()
+		raw.close()
+		for (const sql of tamper) {
+			const copy = Database.deserialize(intact)
+			copy.run(sql)
+			const bytes = new Uint8Array(copy.serialize())
+			copy.close()
+			const t = start()
+			const error = await rejection(t.open({ projectId: 'imp', importFrom: bytes }))
+			expect([sql, error.code]).toEqual([sql, 'corrupt'])
+			expect(existsSync(path.join(root, 'projects', 'imp'))).toBe(false)
+		}
 	})
 
 	test('a backup imports under a new id and title and keeps its backup flags', async () => {

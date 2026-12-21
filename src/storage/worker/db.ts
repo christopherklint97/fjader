@@ -20,8 +20,20 @@ export interface RawDb {
 	exec(sql: string): void
 	run(sql: string, params?: SqlValue[]): void
 	all(sql: string, params?: SqlValue[]): SqlValue[][]
+	/** False in autocommit mode: no transaction is open. */
+	inTransaction(): boolean
 	exportFile(): Uint8Array
 	close(): void
+}
+
+/** Thrown out of a nested transaction when SQLite has rolled back the whole outer transaction
+ * (as SQLITE_FULL, SQLITE_IOERR or SQLITE_NOMEM can): nothing inside the outer transaction may
+ * continue. `cause` is the original error. */
+export class TransactionLost extends Error {
+	constructor(override readonly cause: unknown) {
+		super(cause instanceof Error ? cause.message : String(cause))
+		this.name = 'TransactionLost'
+	}
 }
 
 /** A Db over synchronous primitives. Transactions nest through savepoints; the worker runs one
@@ -50,20 +62,27 @@ export function toDb(raw: RawDb): Db {
 			}
 			raw.exec(savepoint ? `SAVEPOINT ${savepoint}` : 'BEGIN IMMEDIATE')
 			depth = level + 1
+			const fail = (error: unknown): never => {
+				depth = level
+				if (savepoint && !raw.inTransaction()) {
+					// The outer transaction is gone with the savepoint: statements after this one
+					// would each commit on their own.
+					throw error instanceof TransactionLost ? error : new TransactionLost(error)
+				}
+				rollback()
+				throw error instanceof TransactionLost && !savepoint ? error.cause : error
+			}
 			let result: Awaited<ReturnType<typeof fn>>
 			try {
 				result = await fn()
 			} catch (error) {
-				depth = level
-				rollback()
-				throw error
+				return fail(error)
 			}
 			depth = level
 			try {
 				raw.exec(savepoint ? `RELEASE ${savepoint}` : 'COMMIT')
 			} catch (error) {
-				rollback()
-				throw error
+				return fail(error)
 			}
 			return result
 		},
@@ -77,10 +96,12 @@ export function toDb(raw: RawDb): Db {
 }
 
 /** Pragmas set on every open (architecture.md section 6.2). `foreign_keys` is also switched
- * by the migration runner. Locking mode comes first: lifecycle.ts sets it alone before the
+ * by the migration runner. The first two come first: lifecycle.ts sets them before the
  * first read. */
 export const PRAGMAS = [
 	'PRAGMA locking_mode=exclusive',
+	// Functions named in the schema of an imported file never run with extra trust.
+	'PRAGMA trusted_schema=off',
 	'PRAGMA journal_mode=wal',
 	'PRAGMA synchronous=normal',
 	'PRAGMA wal_autocheckpoint=128',

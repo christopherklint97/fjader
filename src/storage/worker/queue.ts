@@ -1,11 +1,12 @@
 // The write path (architecture.md section 6.4). Updates are queued as they arrive and committed in
 // one transaction 250 ms after the first of them; each scene's part is written under its own
 // savepoint, so one scene's failure does not cost the others their commit.
+import * as Y from 'yjs'
 import type { SceneId } from '../../model/types'
 import type { StorageError } from '../protocol'
 import { compactScene } from './compact'
 import type { Ctx } from './context'
-import { num } from './db'
+import { num, TransactionLost } from './db'
 import { StorageFailure, toStorageError } from './errors'
 import { beforeFirstUpdate } from './handlers/snapshots'
 
@@ -39,6 +40,9 @@ export class WriteQueue {
 	private sceneAttempts = new Map<SceneId, number>()
 	/** Scenes opened in this session that have not received an update yet. */
 	private fresh = new Set<SceneId>()
+	/** Scenes whose part of a batch was refused as invalid. Their later updates are refused too
+	 * until the scene is opened again, so that no update is stored past a gap. */
+	private refused = new Set<SceneId>()
 	private stopped = false
 
 	constructor(private readonly ctx: Ctx) {}
@@ -59,6 +63,7 @@ export class WriteQueue {
 
 	opened(sceneId: SceneId): void {
 		this.fresh.add(sceneId)
+		this.refused.delete(sceneId)
 	}
 
 	closed(sceneId: SceneId): void {
@@ -111,6 +116,8 @@ export class WriteQueue {
 						outcomes.set(sceneId, outcome)
 						if (outcome.kind === 'stored' && outcome.inserted) changed = true
 					} catch (error) {
+						// The whole transaction is gone: every scene's part is retried.
+						if (error instanceof TransactionLost) throw error
 						outcomes.set(
 							sceneId,
 							error instanceof InvalidPart
@@ -157,6 +164,7 @@ export class WriteQueue {
 				this.fresh.delete(sceneId)
 				emit({ type: 'discarded', sceneId, seq: outcome.seq })
 			} else {
+				this.refused.add(sceneId)
 				emit({
 					type: 'write-error',
 					error: { code: 'invalid', message: outcome.message },
@@ -186,7 +194,15 @@ export class WriteQueue {
 		const node = await db.all('SELECT kind FROM node WHERE id = ?', [sceneId])
 		if (node.length === 0) return { kind: 'discarded', seq }
 		if (node[0]?.[0] !== 'scene') throw new InvalidPart(`${sceneId} is not a scene`)
+		if (this.refused.has(sceneId)) {
+			throw new InvalidPart(`an earlier change to ${sceneId} was refused; open the scene again`)
+		}
 		const stateSeq = await num(db, 'SELECT seq FROM doc_state WHERE scene_id = ?', [sceneId])
+		// The highest sequence number stored; the next new update must follow it directly.
+		let last = Math.max(
+			stateSeq,
+			await num(db, 'SELECT max(seq) FROM doc_update WHERE scene_id = ?', [sceneId]),
+		)
 		let inserted = false
 		let first = false
 		for (const update of sorted) {
@@ -204,6 +220,14 @@ export class WriteQueue {
 				if (sameBytes(row[0]?.[0] as Uint8Array, update.bytes)) continue
 				throw new InvalidPart(`two different changes claim sequence number ${update.seq}`)
 			}
+			if (update.seq > last + 1) {
+				throw new InvalidPart(`sequence number ${update.seq} follows ${last}: changes are missing`)
+			}
+			try {
+				Y.decodeUpdate(update.bytes)
+			} catch (error) {
+				throw new InvalidPart(`change ${update.seq} is not a document update: ${String(error)}`)
+			}
 			if (!inserted && this.fresh.has(sceneId)) {
 				await beforeFirstUpdate(this.ctx, sceneId)
 				first = true
@@ -214,6 +238,7 @@ export class WriteQueue {
 				update.at,
 				update.bytes,
 			])
+			last = update.seq
 			inserted = true
 		}
 		let count = 0

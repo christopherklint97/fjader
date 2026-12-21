@@ -14,6 +14,9 @@ function raw(db: Database): RawDb {
 		all(sql, params) {
 			return db.query(sql).values(...((params ?? []) as never[])) as SqlValue[][]
 		},
+		inTransaction() {
+			return db.inTransaction
+		},
 		exportFile() {
 			return new Uint8Array(db.serialize())
 		},

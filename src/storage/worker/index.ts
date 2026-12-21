@@ -106,11 +106,15 @@ export function createWorker(
 					)
 					break
 				case 'notify': {
-					const current = session
-					if (!current) return
 					const [sceneId, seq, bytes] = message.args as [string, number, Uint8Array]
-					if (message.method === 'appendUpdate') appendUpdate(current, sceneId, seq, bytes)
-					else serial(() => closeDoc(current, sceneId)).catch(() => {})
+					// Through the chain like requests, so that an update is queued after every request
+					// sent before it: a createNodes ahead of it has made its scene by then.
+					serial(async () => {
+						const current = session
+						if (!current) return
+						if (message.method === 'appendUpdate') appendUpdate(current, sceneId, seq, bytes)
+						else await closeDoc(current, sceneId)
+					}).catch(() => {})
 					break
 				}
 				case 'debug':

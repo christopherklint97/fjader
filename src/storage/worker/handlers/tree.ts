@@ -280,6 +280,10 @@ export const treeHandlers = {
 			await ctx.markChanged()
 		})
 		for (const id of ids) ctx.queue.closed(id)
-		await vacuumIfWorthIt(ctx.db)
+		try {
+			await vacuumIfWorthIt(ctx.db)
+		} catch {
+			// The nodes are gone; reclaiming their space can wait for the next purge.
+		}
 	},
 }

@@ -1,5 +1,6 @@
 // Failures inside the storage worker and their StorageError codes (architecture.md section 6.3).
 import type { StorageError, StorageErrorCode } from '../protocol'
+import { TransactionLost } from './db'
 
 export class StorageFailure extends Error {
 	readonly code: StorageErrorCode
@@ -25,6 +26,7 @@ function resultCode(error: unknown): number | null {
 
 /** Maps any thrown value to a StorageError. */
 export function toStorageError(error: unknown, fallback: StorageErrorCode = 'io'): StorageError {
+	if (error instanceof TransactionLost) return toStorageError(error.cause, fallback)
 	if (error instanceof StorageFailure) return { code: error.code, message: error.message }
 	const message = error instanceof Error ? error.message : String(error)
 	if (typeof error === 'object' && error !== null && 'code' in error) {

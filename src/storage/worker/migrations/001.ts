@@ -72,6 +72,20 @@ CREATE TABLE daily_words (
 ) WITHOUT ROWID;
 `
 
+export const OBJECTS_1 = [
+	'meta',
+	'node',
+	'node_parent',
+	'doc_state',
+	'doc_update',
+	'doc_text',
+	'snapshot',
+	'snapshot_scene',
+	'snapshot_age',
+	'bookmark',
+	'daily_words',
+]
+
 export default async function migration001(db: Db): Promise<void> {
 	await db.exec(SCHEMA_1)
 }

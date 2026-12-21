@@ -10,7 +10,7 @@ import { applyPragmas, type Db, hasSqliteHeader, PRAGMAS, scalar } from '../db'
 import type { WorkerEnv } from '../env'
 import { failure, StorageFailure, toStorageError } from '../errors'
 import { readInfo } from '../info'
-import { checkVersion, migrate } from '../migrate'
+import { checkObjects, checkVersion, type Migration, migrate } from '../migrate'
 import { Session } from '../session'
 import { DEFAULT_MANUSCRIPT, FORMAT, initMeta, readMeta, writeMeta } from './meta'
 import { insertNodes } from './tree'
@@ -72,23 +72,22 @@ export async function openProject(
 		const opened = db
 		// The storage layer has no shared memory, so a database in WAL mode can be read only in
 		// exclusive locking mode: set it before the first read. It writes nothing to the file.
+		// trusted_schema is off before an imported file's schema is read.
 		await opened.all(PRAGMAS[0] as string)
+		await opened.all(PRAGMAS[1] as string)
 
 		// Nothing writes to the file before its version is known to be one this build can open.
-		if (mode === 'import') await checkBackup(opened)
+		if (mode === 'import') await checkBackup(opened, options.migrations)
 		const version = await checkVersion(opened, options.migrations)
-		if (mode === 'open' && version === 0) throw failure('corrupt', 'the database has no schema')
-		await applyPragmas(opened)
-		await migrate(opened, options.migrations, async () => {
-			await opened.all('PRAGMA wal_checkpoint(TRUNCATE)')
-			await env.writeFile(p.projectId, PRE_MIGRATION_FILE, await opened.exportFile())
-		})
-		if (
-			mode !== 'create' &&
-			(await scalar(opened, "SELECT value FROM meta WHERE key = 'format'")) !== FORMAT
-		) {
-			throw failure('corrupt', 'the database is not a Fjäder project')
+		if (mode === 'open' && version === 0) {
+			if ((await scalar(opened, 'SELECT count(*) FROM sqlite_master')) === 0) {
+				// A create that never finished: its one transaction did not commit.
+				made = true
+				throw failure('not-found', `no project ${p.projectId}`)
+			}
+			throw failure('corrupt', 'the database has no schema')
 		}
+		await applyPragmas(opened)
 
 		const now = env.now()
 		const previous = mode === 'open' ? await readInfo(env, p.projectId) : null
@@ -102,42 +101,57 @@ export async function openProject(
 			releaseLock,
 			previous?.updatedAt ?? now,
 		)
-		if (p.create) {
-			const create = p.create
-			await opened.transaction(async () => {
-				await initMeta(opened, {
-					projectId: p.projectId,
-					title: create.title,
-					profile: prose.id,
-					lang: create.lang,
-					createdAt: now,
-					lastPosition: null,
-					lastBackupAt: null,
-					changedSinceBackup: false,
-					targetWords: null,
-					targetDaily: null,
-					manuscript: DEFAULT_MANUSCRIPT,
-				})
-				await insertNodes(session, [
-					{
-						id: crypto.randomUUID(),
-						parentId: null,
-						ord: keyBetween(null, null),
-						kind: 'scene',
-						title: '',
-						synopsis: '',
-						status: 'none',
-						labels: [],
-						words: 0,
-						chars: 0,
-						blocks: 1,
+		const create = p.create
+		// A new project's meta and first scene are written in the transaction that creates the
+		// schema: a kill in between leaves no project that has a schema but no content.
+		const seed = create
+			? async () => {
+					await initMeta(opened, {
+						projectId: p.projectId,
+						title: create.title,
+						profile: prose.id,
+						lang: create.lang,
 						createdAt: now,
-						updatedAt: now,
-						trashedAt: null,
-					},
-				])
-			})
-		} else if (mode === 'import') {
+						lastPosition: null,
+						lastBackupAt: null,
+						changedSinceBackup: false,
+						targetWords: null,
+						targetDaily: null,
+						manuscript: DEFAULT_MANUSCRIPT,
+					})
+					await insertNodes(session, [
+						{
+							id: crypto.randomUUID(),
+							parentId: null,
+							ord: keyBetween(null, null),
+							kind: 'scene',
+							title: '',
+							synopsis: '',
+							status: 'none',
+							labels: [],
+							words: 0,
+							chars: 0,
+							blocks: 1,
+							createdAt: now,
+							updatedAt: now,
+							trashedAt: null,
+						},
+					])
+				}
+			: undefined
+		await migrate(
+			opened,
+			options.migrations,
+			async () => {
+				await opened.all('PRAGMA wal_checkpoint(TRUNCATE)')
+				await env.writeFile(p.projectId, PRE_MIGRATION_FILE, await opened.exportFile())
+			},
+			seed,
+		)
+		if ((await scalar(opened, "SELECT value FROM meta WHERE key = 'format'")) !== FORMAT) {
+			throw failure('corrupt', 'the database is not a Fjäder project')
+		}
+		if (mode === 'import') {
 			// The backup's own last_backup_at and changed_since_backup are kept (package 13).
 			await opened.transaction(() =>
 				writeMeta(opened, {
@@ -148,6 +162,7 @@ export async function openProject(
 			await opened.all('PRAGMA wal_checkpoint(TRUNCATE)')
 		}
 		await session.writeInfo()
+		session.scheduleCheck()
 		return { session, meta: await readMeta(opened) }
 	} catch (error) {
 		await db?.close().catch(() => {})
@@ -161,7 +176,7 @@ export async function openProject(
 }
 
 /** A backup must be an intact SQLite database whose meta table names the Fjäder format. */
-async function checkBackup(db: Db): Promise<void> {
+async function checkBackup(db: Db, migrations: readonly Migration[]): Promise<void> {
 	let ok: unknown
 	try {
 		ok = await scalar(db, 'PRAGMA quick_check')
@@ -176,4 +191,5 @@ async function checkBackup(db: Db): Promise<void> {
 		format = null
 	}
 	if (format !== FORMAT) throw failure('corrupt', 'the file is not a Fjäder backup')
+	await checkObjects(db, migrations)
 }
