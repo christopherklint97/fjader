@@ -24,13 +24,13 @@ changed=""
 case "${EVENT:-}" in
 pull_request)
 	# The pull request's merge commit: parent 1 is the base, so this is exactly the PR's diff.
-	changed=$(git diff --name-only HEAD^1 HEAD 2>/dev/null) || changed=""
+	changed=$(git diff --no-renames --name-only HEAD^1 HEAD 2>/dev/null) || changed=""
 	;;
 push)
 	if [[ "${BEFORE:-}" =~ ^0*$ ]] || ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
 		changed=""
 	else
-		changed=$(git diff --name-only "$BEFORE" "${SHA:-HEAD}" 2>/dev/null) || changed=""
+		changed=$(git diff --no-renames --name-only "$BEFORE" "${SHA:-HEAD}" 2>/dev/null) || changed=""
 	fi
 	;;
 esac

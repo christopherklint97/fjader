@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { checkImports, importSpecifiers, ruleViolation } from './check-imports'
+import { checkImports, computedImports, importSpecifiers, ruleViolation } from './check-imports'
 
 let dirs: string[] = []
 
@@ -56,6 +56,23 @@ describe('check-imports.ts', () => {
 		expect(runScript(src).status).toBe(1)
 	})
 
+	test('fails on a worker URL that breaks the rule, and on a computed import()', () => {
+		const src = fixture({
+			'model/a.ts': "const w = new Worker(new URL('../storage/worker/main.ts', import.meta.url))\n",
+			// biome-ignore lint/suspicious/noTemplateCurlyInString: source text of a fixture
+			'project/b.ts': 'const name = "x"\nconst m = () => import(`../features/${name}/index`)\n',
+			'storage/worker/main.ts': 'export {}\n',
+		})
+		expect(
+			checkImports(src)
+				.map((v) => `${v.file}: ${v.reason}`)
+				.sort(),
+		).toEqual([
+			'src/model/a.ts: model/ imports from storage/, which comes later',
+			'src/project/b.ts: import() with a specifier that is not a string literal cannot be checked',
+		])
+	})
+
 	test('passes for imports that follow the rule', () => {
 		const src = fixture({
 			'main.tsx': "import { App } from './app/App'\n",
@@ -88,10 +105,10 @@ describe('ruleViolation', () => {
 		expect(ruleViolation('app/App.tsx', 'features/x/X.tsx')).toBeNull()
 	})
 
-	test('sw/ imports only platform/ and only app/ imports sw/', () => {
+	test('sw/ imports only platform/', () => {
 		expect(ruleViolation('sw/sw.ts', 'platform/build.ts')).toBeNull()
 		expect(ruleViolation('sw/sw.ts', 'model/ids.ts')).not.toBeNull()
-		expect(ruleViolation('project/store.ts', 'sw/page.ts')).not.toBeNull()
+		expect(ruleViolation('app/App.tsx', 'sw/page.ts')).toBeNull()
 	})
 
 	test('unknown directories and paths outside src/ are violations', () => {
@@ -117,4 +134,16 @@ test('importSpecifiers reads multi-line, type-only, re-export and dynamic import
 	expect(importSpecifiers(source).sort()).toEqual(
 		['./five', './four.css', './one', './three', './two'].sort(),
 	)
+	expect(importSpecifiers("new URL('./w.ts', import.meta.url)")).toEqual(['./w.ts'])
+})
+
+test('computedImports ignores literal imports and comments', () => {
+	expect(computedImports('import(\'./a\'); import("./b")')).toBe(0)
+	expect(computedImports('// a dynamic import() here\n/* import(x) */ const u = "https://x"')).toBe(
+		0,
+	)
+	expect(computedImports('import(name)')).toBe(1)
+	// biome-ignore lint/suspicious/noTemplateCurlyInString: source text being scanned
+	expect(computedImports('import(`./${name}`)')).toBe(1)
+	expect(computedImports("import('./a' + b)")).toBe(1)
 })

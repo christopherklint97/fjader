@@ -22,10 +22,10 @@ export const budgets = {
 	keystroke: {
 		/** Key event to the first frame after the edit is applied, 95th percentile. */
 		p95: { phone: 32, desktop: 16 },
-		/** 99th percentile. The plan gives no desktop figure; the phone one applies. */
+		/** 99th percentile. The plan gives no desktop figure; the phone one applies.
+		 * Known exception (PLAN section 6, architecture.md section 13): in the 10,000-word scene,
+		 * keystrokes are measured without CPU slowdown in Chromium. */
 		p99: same(100),
-		/** Known exception: in the 10,000-word scene keystrokes are measured unthrottled. */
-		longSceneUnthrottled: true,
 	},
 	/** Jump to any scene, from choosing it to text painted and editable. */
 	jumpToScene: { phone: 200, desktop: 100 },
@@ -57,4 +57,4 @@ export const budgets = {
 	storedSizeMb: same(30),
 	/** Typing lost if the app is killed. */
 	typingLost: same(1000),
-} as const satisfies Record<string, unknown>
+} as const satisfies Record<string, Budget | Record<string, Budget>>

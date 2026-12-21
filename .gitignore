@@ -7,3 +7,4 @@ test-results/
 playwright-report/
 tests/perf/results/
 *.tsbuildinfo
+.bun-cache/

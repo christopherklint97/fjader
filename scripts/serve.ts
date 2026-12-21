@@ -67,8 +67,16 @@ const CONTENT_TYPES: Record<string, string> = {
 	'.wasm': 'application/wasm',
 	'.svg': 'image/svg+xml',
 	'.png': 'image/png',
+	'.jpg': 'image/jpeg',
+	'.jpeg': 'image/jpeg',
+	'.gif': 'image/gif',
+	'.webp': 'image/webp',
+	'.avif': 'image/avif',
+	'.xml': 'application/xml; charset=utf-8',
 	'.ico': 'image/x-icon',
+	'.woff': 'font/woff',
 	'.woff2': 'font/woff2',
+	'.otf': 'font/otf',
 	'.ttf': 'font/ttf',
 	'.txt': 'text/plain; charset=utf-8',
 }
@@ -115,8 +123,10 @@ export function createHandler(dir: string): (request: Request) => Promise<Respon
 		})
 	}
 
-	/** The file under root that a URL path names, or null. */
-	function resolve(pathname: string): string | null {
+	/** The file under root that a URL path names, with the decoded path the header rules are
+	 * matched against, or null. A path that is not already in normal form (an encoded '..' or
+	 * '/', a doubled slash) is refused, so that the rules and the file always see the same path. */
+	function resolve(pathname: string): { file: string; decoded: string } | null {
 		let decoded: string
 		try {
 			decoded = decodeURIComponent(pathname)
@@ -124,17 +134,18 @@ export function createHandler(dir: string): (request: Request) => Promise<Respon
 			return null
 		}
 		if (decoded.includes('\0') || !decoded.startsWith('/')) return null
-		if (decoded.endsWith('/')) decoded += 'index.html'
-		const file = path.resolve(root, `.${decoded}`)
+		if (decoded.includes('//') || decoded !== path.posix.normalize(decoded)) return null
+		const relative = decoded.endsWith('/') ? `${decoded}index.html` : decoded
+		const file = path.resolve(root, `.${relative}`)
 		if (!file.startsWith(root + path.sep)) return null
 		if (path.dirname(file) === root && HIDDEN.has(path.basename(file))) return null
 		if (!isFile(file)) return null
 		// A symbolic link must not lead out of the root either.
 		const real = realpathSync(file)
-		return real.startsWith(root + path.sep) ? file : null
+		return real.startsWith(root + path.sep) ? { file, decoded } : null
 	}
 
-	return async (request) => {
+	async function respond(request: Request): Promise<Response> {
 		const method = request.method
 		if (method !== 'GET' && method !== 'HEAD') {
 			return new Response('Method not allowed\n', {
@@ -153,16 +164,35 @@ export function createHandler(dir: string): (request: Request) => Promise<Respon
 			})
 		}
 
-		const file = resolve(pathname)
-		if (file === null) return notFound()
-		const headers = headersFor(rules, pathname)
-		headers.set('Content-Type', contentTypeOf(file))
-		return new Response(method === 'HEAD' ? null : Bun.file(file), { headers })
+		const found = resolve(pathname)
+		if (found === null) return notFound()
+		const headers = headersFor(rules, found.decoded)
+		headers.set('Content-Type', contentTypeOf(found.file))
+		return new Response(method === 'HEAD' ? null : Bun.file(found.file), { headers })
+	}
+
+	return async (request) => {
+		const response = await respond(request)
+		response.headers.set('X-Content-Type-Options', 'nosniff')
+		return response
 	}
 }
 
+/** Any unexpected failure: a plain 500, never a stack trace. */
+function serverError(error: Error): Response {
+	console.error(error)
+	return new Response('Internal server error\n', {
+		status: 500,
+		headers: {
+			'Cache-Control': 'no-store',
+			'Content-Type': 'text/plain; charset=utf-8',
+			'X-Content-Type-Options': 'nosniff',
+		},
+	})
+}
+
 export function serve(dir: string, port: number) {
-	return Bun.serve({ port, fetch: createHandler(dir) })
+	return Bun.serve({ port, development: false, fetch: createHandler(dir), error: serverError })
 }
 
 if (import.meta.main) {

@@ -66,6 +66,14 @@ describe('ci-plan.sh', () => {
 		expect(push(['.github/workflows/ci.yml'])).toBe('true')
 	})
 
+	test('moving code into docs/ is not documentation only', () => {
+		const withCode = commit(base, ['src/x.ts'])
+		mkdirSync(path.join(repo, 'docs'), { recursive: true })
+		git('mv', 'src/x.ts', 'docs/x.ts')
+		git('commit', '-q', '-m', 'move')
+		expect(plan({ EVENT: 'push', BEFORE: withCode, SHA: git('rev-parse', 'HEAD') })).toBe('true')
+	})
+
 	test('in doubt it gives code=true', () => {
 		const head = commit(base, ['docs/y.md'])
 		expect(

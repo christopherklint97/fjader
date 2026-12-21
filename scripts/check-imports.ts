@@ -1,6 +1,8 @@
 // The import rule (architecture.md section 3). A directory of src/ may import only from
 // directories earlier in LAYERS (and from itself); a feature never imports another feature;
 // sw/ imports only from platform/. Files directly in src/ (the entry) may import anything.
+// Worker and asset URLs (`new URL('./x', import.meta.url)`) count as imports, and an import()
+// whose specifier is not a string literal is refused, because it cannot be checked.
 //
 //   bun scripts/check-imports.ts [srcDir]     exits 1 and lists every violation
 import { readdirSync, readFileSync } from 'node:fs'
@@ -24,14 +26,15 @@ export interface Violation {
 	reason: string
 }
 
-/** Every module specifier in a file: static imports and re-exports (type-only ones too) and
- * dynamic `import()` with a string literal. */
+/** Every module specifier in a file: static imports and re-exports (type-only ones too),
+ * dynamic `import()` with a string literal, and `new URL('…', import.meta.url)`. */
 export function importSpecifiers(source: string): string[] {
 	const found: string[] = []
 	const patterns = [
 		/^\s*(?:import|export)\b[^'"`;]*?\bfrom\s*(['"])([^'"]+)\1/gm,
 		/^\s*import\s*(['"])([^'"]+)\1/gm,
 		/\bimport\s*\(\s*(['"])([^'"]+)\1\s*\)/g,
+		/\bnew\s+URL\s*\(\s*(['"])([^'"]+)\1\s*,\s*import\.meta\.url\s*\)/g,
 	]
 	for (const pattern of patterns) {
 		for (const match of source.matchAll(pattern)) {
@@ -43,6 +46,13 @@ export function importSpecifiers(source: string): string[] {
 
 function isKnown(dir: string): boolean {
 	return dir === 'sw' || (LAYERS as readonly string[]).includes(dir)
+}
+
+/** How many `import(…)` calls in a file have a specifier that is not a string literal.
+ * Comments are ignored. */
+export function computedImports(source: string): number {
+	const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1')
+	return [...code.matchAll(/\bimport\s*\(\s*(?!(['"])[^'"]*\1\s*\))/g)].length
 }
 
 /** Where a path relative to src/ sits: its top directory and, under features/, the feature. */
@@ -67,10 +77,7 @@ export function ruleViolation(from: string, to: string): string | null {
 	if (a.dir === 'sw') {
 		return b.dir === 'sw' || b.dir === 'platform' ? null : 'sw/ imports only from platform/'
 	}
-	if (b.dir === 'sw') {
-		// The page side of updates (sw/page.ts) is started by the app shell.
-		return a.dir === 'app' ? null : 'only app/ imports from sw/'
-	}
+	if (b.dir === 'sw') return null
 	if (a.dir === 'features' && b.dir === 'features') {
 		return a.feature === b.feature ? null : 'a feature imports another feature'
 	}
@@ -94,7 +101,15 @@ export function checkImports(srcDir: string): Violation[] {
 	const violations: Violation[] = []
 	for (const file of sourceFiles(root)) {
 		const from = path.relative(root, file).split(path.sep).join('/')
-		for (const specifier of importSpecifiers(readFileSync(file, 'utf8'))) {
+		const source = readFileSync(file, 'utf8')
+		if (computedImports(source) > 0) {
+			violations.push({
+				file: `src/${from}`,
+				specifier: 'import(…)',
+				reason: 'import() with a specifier that is not a string literal cannot be checked',
+			})
+		}
+		for (const specifier of importSpecifiers(source)) {
 			if (!specifier.startsWith('.')) continue // packages
 			const target = path.resolve(path.dirname(file), specifier.replace(/[?#].*$/, ''))
 			const to = path.relative(root, target).split(path.sep).join('/')

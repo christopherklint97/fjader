@@ -108,6 +108,29 @@ describe('serve.ts', () => {
 		expect((await fetch(`${origin}/escape.json`)).status).toBe(404)
 	})
 
+	test('refuses paths that are not in normal form, so header rules cannot be bypassed', async () => {
+		for (const target of ['/index%2ehtml', '//index.html', '/assets/..%2findex.html']) {
+			const response = await rawGet(target)
+			if (target === '/index%2ehtml') {
+				// Decodes to /index.html, and gets that path's rules.
+				expect(response.split('\r\n')[0], target).toBe('HTTP/1.1 200 OK')
+				expect(response.toLowerCase(), target).toContain('cache-control: no-store')
+			} else {
+				expect(response.split('\r\n')[0], target).toBe('HTTP/1.1 404 Not Found')
+				expect(response, target).not.toContain('id="root"')
+				expect(response.toLowerCase(), target).not.toContain('immutable')
+			}
+		}
+	})
+
+	test('sends nosniff on every response', async () => {
+		for (const url of ['/', '/assets/missing.js', '/healthz']) {
+			expect((await fetch(`${origin}${url}`)).headers.get('x-content-type-options'), url).toBe(
+				'nosniff',
+			)
+		}
+	})
+
 	test('does not serve _headers itself', async () => {
 		expect((await fetch(`${origin}/_headers`)).status).toBe(404)
 	})
