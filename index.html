@@ -48,7 +48,12 @@
 				addEventListener('vite:preloadError', recover)
 				addEventListener('unhandledrejection', (event) => {
 					const message = String(event.reason?.message ?? '')
-					if (/dynamically imported module|importing a module script failed/i.test(message)) {
+					// Chromium, Firefox, and WebKit (whose message for a 404 page names its MIME type).
+					if (
+						/dynamically imported module|importing a module script failed|not a valid javascript mime type/i.test(
+							message,
+						)
+					) {
 						recover()
 					}
 				})

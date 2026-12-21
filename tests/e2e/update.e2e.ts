@@ -294,7 +294,13 @@ test.describe('without a service worker', () => {
 		await page.goto(server.url)
 		const loads = loadsOf(server)
 		await expect.poll(loads).toBe(2)
-		const guard = Number(await page.evaluate(() => sessionStorage.getItem('fjader-recovery')))
+		// Read once the second document is in place (waitForFunction outlasts the navigation).
+		await page.waitForLoadState('load')
+		const guard = Number(
+			await (
+				await page.waitForFunction(() => sessionStorage.getItem('fjader-recovery'))
+			).jsonValue(),
+		)
 		expect(guard).toBeGreaterThan(0)
 		// More failures within the 30 seconds: no reload.
 		for (const at of [5_000, 27_000]) {

@@ -71,6 +71,8 @@ export class Documents {
 			// sw.js is the worker's script, which WebKit lists among the page's resources when the
 			// page registers it or checks for an update; it is not a file of the document.
 			if (parsed.origin !== origin || parsed.pathname === '/sw.js') continue
+			// Files the recovery tests request on purpose, which exist in no build.
+			if (parsed.pathname.startsWith('/assets/missing-')) continue
 			if (!/\.(js|css)$/.test(parsed.pathname)) continue
 			const list = build ? lists.get(build) : undefined
 			if (!list) {
