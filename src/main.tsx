@@ -1,4 +1,4 @@
-// The entry. Package 03 starts storage here.
+// The entry. Package 03 starts storage here. (throwaway)
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './app/App'
