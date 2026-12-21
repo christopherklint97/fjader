@@ -710,7 +710,7 @@ Rejected: Workbox precaching, whose install is per file and whose routing we wou
 - Every storage failure reaches the main thread as a `StorageError` with a code. The app maps each code to one screen or notice with a plain explanation and the actions that make sense: `unavailable` (cannot store projects in this browser), `quota` (out of space; export a backup, free space), `corrupt` and `migration-failed` (download the raw database file; restore from a backup), `newer-schema` (update the app; download the file).
 - A write failure that survives the restart in section 6.4 (the `stopped` event), or a scene whose updates were rejected as `invalid`, shows a notice that cannot be dismissed, "Your latest changes are not being saved", with a button that downloads the open scenes' text from memory. For an `invalid` scene the notice names that scene, and every other scene keeps saving.
 - A React error boundary surrounds each pane and the whole app. An exception in the interface does not stop the storage worker; the boundary shows what happened and offers "Reload" and "Export backup".
-- The worker runs `PRAGMA quick_check` once per session after the project is open and idle, and reports a failure as `corrupt`.
+- The worker runs `PRAGMA quick_check` once per session after the project is open and idle, and reports a failure as a `write-error` event with the code `corrupt` and no `sceneId`.
 - `navigator.storage.estimate()` is never shown as a project's size; Spike B found it reports a high-water mark. The storage settings show the database's own page count times page size.
 
 ## 13. Testing
