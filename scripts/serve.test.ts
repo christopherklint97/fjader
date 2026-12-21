@@ -1,0 +1,165 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { connect } from 'node:net'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { buildIdOf, headersFor, parseHeaderRules, serve } from './serve'
+
+const HEADERS = `# test rules
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/
+  Cache-Control: no-store
+/index.html
+  Cache-Control: no-store
+`
+
+let base: string
+let server: ReturnType<typeof serve>
+let origin: string
+
+beforeAll(() => {
+	// base/package.json sits next to the served directory, as in a checkout.
+	base = mkdtempSync(path.join(tmpdir(), 'fjader-serve-'))
+	writeFileSync(path.join(base, 'package.json'), '{"name":"secret"}')
+	const dist = path.join(base, 'dist')
+	mkdirSync(path.join(dist, 'assets'), { recursive: true })
+	writeFileSync(
+		path.join(dist, 'index.html'),
+		'<!doctype html><html><head><meta name="fjader-build" content="abc1234"></head><body><div id="root"></div></body></html>',
+	)
+	writeFileSync(path.join(dist, 'assets', 'app-1234.js'), 'console.log(1)')
+	writeFileSync(path.join(dist, 'assets', 'sqlite3.wasm'), new Uint8Array([0, 97, 115, 109]))
+	writeFileSync(path.join(dist, '_headers'), HEADERS)
+	symlinkSync(path.join(base, 'package.json'), path.join(dist, 'escape.json'))
+	server = serve(dist, 0)
+	origin = `http://localhost:${server.port}`
+})
+
+afterAll(() => {
+	server.stop(true)
+	rmSync(base, { recursive: true, force: true })
+})
+
+/** Sends a request line exactly as written, without any client-side path normalisation. */
+function rawGet(target: string): Promise<string> {
+	return new Promise((resolve, reject) => {
+		const socket = connect(Number(server.port), 'localhost')
+		let data = ''
+		socket.on('data', (chunk) => {
+			data += chunk.toString()
+		})
+		socket.on('end', () => resolve(data))
+		socket.on('error', reject)
+		socket.write(`GET ${target} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n`)
+	})
+}
+
+describe('serve.ts', () => {
+	test('serves index.html for / with the _headers rules', async () => {
+		const res = await fetch(`${origin}/`)
+		expect(res.status).toBe(200)
+		expect(res.headers.get('content-type')).toStartWith('text/html')
+		expect(res.headers.get('cache-control')).toBe('no-store')
+		expect(await res.text()).toContain('id="root"')
+	})
+
+	test('applies the rule for hashed assets', async () => {
+		const res = await fetch(`${origin}/assets/app-1234.js`)
+		expect(res.status).toBe(200)
+		expect(res.headers.get('content-type')).toStartWith('text/javascript')
+		expect(res.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
+	})
+
+	test('answers a missing asset with 404, not the app shell', async () => {
+		const res = await fetch(`${origin}/assets/missing.js`)
+		expect(res.status).toBe(404)
+		expect(res.headers.get('cache-control')).toBe('no-store')
+		const body = await res.text()
+		expect(body).not.toContain('id="root"')
+		expect(body).not.toContain('fjader-build')
+	})
+
+	test('sends application/wasm for .wasm', async () => {
+		const res = await fetch(`${origin}/assets/sqlite3.wasm`)
+		expect(res.status).toBe(200)
+		expect(res.headers.get('content-type')).toBe('application/wasm')
+	})
+
+	test('answers /healthz with the build id of the served directory', async () => {
+		const res = await fetch(`${origin}/healthz`)
+		expect(res.status).toBe(200)
+		expect(res.headers.get('cache-control')).toBe('no-store')
+		expect(await res.json()).toEqual({ buildId: 'abc1234' })
+	})
+
+	test('never serves a path outside its directory', async () => {
+		for (const target of [
+			'/../package.json',
+			'/assets/../../package.json',
+			'/%2e%2e/package.json',
+			'/..%2fpackage.json',
+			'/assets/..%2f..%2fpackage.json',
+		]) {
+			const response = await rawGet(target)
+			expect(response.split('\r\n')[0], target).toBe('HTTP/1.1 404 Not Found')
+			expect(response, target).not.toContain('secret')
+		}
+		expect((await fetch(`${origin}/escape.json`)).status).toBe(404)
+	})
+
+	test('refuses paths that are not in normal form, so header rules cannot be bypassed', async () => {
+		for (const target of ['/index%2ehtml', '//index.html', '/assets/..%2findex.html']) {
+			const response = await rawGet(target)
+			if (target === '/index%2ehtml') {
+				// Decodes to /index.html, and gets that path's rules.
+				expect(response.split('\r\n')[0], target).toBe('HTTP/1.1 200 OK')
+				expect(response.toLowerCase(), target).toContain('cache-control: no-store')
+			} else {
+				expect(response.split('\r\n')[0], target).toBe('HTTP/1.1 404 Not Found')
+				expect(response, target).not.toContain('id="root"')
+				expect(response.toLowerCase(), target).not.toContain('immutable')
+			}
+		}
+	})
+
+	test('sends nosniff on every response', async () => {
+		for (const url of ['/', '/assets/missing.js', '/healthz']) {
+			expect((await fetch(`${origin}${url}`)).headers.get('x-content-type-options'), url).toBe(
+				'nosniff',
+			)
+		}
+	})
+
+	test('does not serve _headers itself', async () => {
+		expect((await fetch(`${origin}/_headers`)).status).toBe(404)
+	})
+
+	test('rejects methods other than GET and HEAD', async () => {
+		expect((await fetch(`${origin}/`, { method: 'POST' })).status).toBe(405)
+		const head = await fetch(`${origin}/`, { method: 'HEAD' })
+		expect(head.status).toBe(200)
+	})
+})
+
+describe('header rules', () => {
+	test('splats and placeholders match, other characters are literal', () => {
+		const rules = parseHeaderRules('/a/*\n  X-A: 1\n/b/:name.js\n  X-B: 2\n/c.d\n  X-C: 3\n')
+		expect(headersFor(rules, '/a/x/y').get('x-a')).toBe('1')
+		expect(headersFor(rules, '/b/z.js').get('x-b')).toBe('2')
+		expect(headersFor(rules, '/b/z/y.js').get('x-b')).toBeNull()
+		expect(headersFor(rules, '/cxd').get('x-c')).toBeNull()
+	})
+
+	test('a header line before any path is an error', () => {
+		expect(() => parseHeaderRules('  X-A: 1\n')).toThrow()
+	})
+})
+
+test('buildIdOf reads the meta tag in either attribute order', () => {
+	expect(buildIdOf('<meta content="x1" name="fjader-build">')).toBe('x1')
+	expect(buildIdOf('<meta name="other" content="x"><meta name="fjader-build" content="y">')).toBe(
+		'y',
+	)
+	expect(buildIdOf('<html></html>')).toBeNull()
+})

@@ -1,0 +1,172 @@
+name: CI
+
+# Pull requests run the suites: `check` (lint, import rule, types, unit tests), then `browser`
+# (build, end-to-end and budget tests in Chromium and WebKit). `main` only receives squash merges
+# of pull requests that passed them, so a push to `main` runs `release` alone: install and build.
+# Documentation-only changes skip all work; `check` still reports success and `browser` is
+# skipped, which satisfies the required checks.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Pull requests: a newer push cancels the superseded run. Main: one group per commit, never
+# cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    outputs:
+      code: ${{ steps.plan.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The pull request's merge commit and its base, for the plan.
+          fetch-depth: 2
+      - name: Plan
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+        run: scripts/ci-plan.sh
+      - uses: oven-sh/setup-bun@v2
+        if: steps.plan.outputs.code == 'true'
+        with:
+          bun-version-file: package.json
+      # Bun's package cache inside the workspace, so that the same relative path is cached on
+      # the runner and in the browser job's container.
+      - name: Bun cache directory
+        if: steps.plan.outputs.code == 'true'
+        run: echo "BUN_INSTALL_CACHE_DIR=$GITHUB_WORKSPACE/.bun-cache" >> "$GITHUB_ENV"
+      # Only main writes the package cache; pull requests restore it.
+      - name: Restore Bun packages
+        if: steps.plan.outputs.code == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: .bun-cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-${{ runner.arch }}-
+      - if: steps.plan.outputs.code == 'true'
+        run: bun install --frozen-lockfile
+      - if: steps.plan.outputs.code == 'true'
+        run: bun run lint
+      - if: steps.plan.outputs.code == 'true'
+        run: bun run check:imports
+      - if: steps.plan.outputs.code == 'true'
+        run: bun run check:playwright
+      - if: steps.plan.outputs.code == 'true'
+        run: bun run typecheck
+      - if: steps.plan.outputs.code == 'true'
+        run: bun run test
+
+  browser:
+    needs: check
+    if: needs.check.outputs.code == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    container:
+      # The same version as @playwright/test in bun.lock (scripts/check-playwright-version.ts).
+      image: mcr.microsoft.com/playwright:v1.66.1-noble
+      options: --ipc=host
+    env:
+      HOME: /root
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      # unzip for setup-bun; zstd so that actions/cache uses the same compression as on the
+      # runner, without which the cache saved on main never matches here.
+      - name: Install unzip and zstd
+        run: apt-get update -qq && apt-get install -y -qq unzip zstd > /dev/null
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: Bun cache directory
+        run: echo "BUN_INSTALL_CACHE_DIR=$GITHUB_WORKSPACE/.bun-cache" >> "$GITHUB_ENV"
+      - name: Restore Bun packages
+        uses: actions/cache/restore@v6
+        with:
+          path: .bun-cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-${{ runner.arch }}-
+      - run: bun install --frozen-lockfile
+      # The container has no git; the build id comes from the commit being tested.
+      - name: Build
+        run: FJADER_BUILD_ID="${GITHUB_SHA::7}" bun run build
+      - run: bun run test:e2e
+      - run: bun run test:perf
+      - name: Summarise budgets
+        if: success() || failure()
+        run: bun tests/perf/summary.ts >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload budget results
+        if: success() || failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: perf-results
+          path: tests/perf/results/*.json
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: Upload traces
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  release:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The previous main commit, for the plan.
+          fetch-depth: 2
+      - name: Plan
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: scripts/ci-plan.sh
+      - uses: oven-sh/setup-bun@v2
+        if: steps.plan.outputs.code == 'true'
+        with:
+          bun-version-file: package.json
+      # Bun's package cache inside the workspace, so that the same relative path is cached on
+      # the runner and in the browser job's container.
+      - name: Bun cache directory
+        if: steps.plan.outputs.code == 'true'
+        run: echo "BUN_INSTALL_CACHE_DIR=$GITHUB_WORKSPACE/.bun-cache" >> "$GITHUB_ENV"
+      - name: Restore Bun packages
+        id: bun-cache
+        if: steps.plan.outputs.code == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: .bun-cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-${{ runner.arch }}-
+      - if: steps.plan.outputs.code == 'true'
+        run: bun install --frozen-lockfile
+      - name: Save Bun packages
+        if: steps.plan.outputs.code == 'true' && steps.bun-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .bun-cache
+          key: ${{ steps.bun-cache.outputs.cache-primary-key }}
+      - if: steps.plan.outputs.code == 'true'
+        run: bun run build
+      - name: Check the build id
+        if: steps.plan.outputs.code == 'true'
+        run: grep -q "name=\"fjader-build\" content=\"${GITHUB_SHA::7}\"" dist/index.html
