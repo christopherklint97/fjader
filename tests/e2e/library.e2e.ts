@@ -45,7 +45,7 @@ for (const scheme of ['light', 'dark'] as const) {
 		await page.emulateMedia({ colorScheme: scheme })
 		await page.goto('./')
 		await createProject(page, 'Roman')
-		await page.getByRole('link', { name: 'Library' }).click()
+		await page.getByRole('link', { name: 'Library', exact: true }).click()
 		await expectLibrary(page)
 		await expect(page.getByRole('button', { name: /^Roman/ })).toBeVisible()
 		await expectNoA11yViolations(page)
@@ -72,7 +72,7 @@ test('11: a created project opens at the next start; rename and delete work from
 	expect(again.url()).toBe(url)
 
 	// Rename.
-	await again.getByRole('link', { name: 'Library' }).click()
+	await again.getByRole('link', { name: 'Library', exact: true }).click()
 	await expectLibrary(again)
 	const project = again.getByRole('button', { name: /^Roman/ })
 	await expect(project).toContainText('0 words')

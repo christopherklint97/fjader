@@ -47,8 +47,25 @@ test('13: restoring the fixture adds a separate project equal to it', async ({ p
 		})
 		const mine = h.harnessClient().client
 		const meta = await mine.open({ projectId: restored.id })
-		const sorted = <T extends { id: string }>(rows: T[]) =>
-			JSON.stringify([...rows].sort((a, b) => (a.id < b.id ? -1 : 1)))
+		// The tree's structure and fields; statistics and updatedAt are derived and may be
+		// refreshed when a project closes (a compaction), so they are left out.
+		const shape = (rows: Awaited<ReturnType<typeof mine.loadTree>>) =>
+			[...rows]
+				.sort((a, b) => (a.id < b.id ? -1 : 1))
+				.map((n) =>
+					JSON.stringify([
+						n.id,
+						n.parentId,
+						n.ord,
+						n.kind,
+						n.title,
+						n.synopsis,
+						n.status,
+						n.labels,
+						n.createdAt,
+						n.trashedAt,
+					]),
+				)
 		const treeA = await reference.loadTree()
 		const treeB = await mine.loadTree()
 		const scenes = treeA.filter((n) => n.kind === 'scene').map((n) => n.id)
@@ -76,7 +93,13 @@ test('13: restoring the fixture adds a separate project equal to it', async ({ p
 			referenceLastBackupAt: referenceMeta.lastBackupAt,
 			changed: meta.changedSinceBackup,
 			referenceChanged: referenceMeta.changedSinceBackup,
-			sameTree: sorted(treeA) === sorted(treeB),
+			rows: treeA.length,
+			treeDiff: (() => {
+				const a = shape(treeA)
+				const b = shape(treeB)
+				const k = a.findIndex((row, n) => row !== b[n])
+				return k < 0 && a.length === b.length ? null : [a[k] ?? null, b[k] ?? null]
+			})(),
 			scenes: scenes.length,
 			differing,
 		}
@@ -85,7 +108,7 @@ test('13: restoring the fixture adds a separate project equal to it', async ({ p
 	expect(result.id).not.toBe('reference')
 	expect(result.title).toBe(result.listedTitle)
 	expect(result.title).toMatch(/ \(restored \d{4}-\d{2}-\d{2}\)$/)
-	expect(result.sameTree).toBe(true)
+	expect(result.treeDiff).toBeNull()
 	expect(result.scenes).toBeGreaterThan(600)
 	expect(result.differing).toBe(0)
 	// The backup date stored in the file is kept, and the new name is not a change since it.
