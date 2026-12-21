@@ -1,6 +1,7 @@
 // The storage worker in a real browser, through the harness page (docs/specs/03-storage-worker.md,
 // criteria 1, 9, 12 to 16, 18 and 19). The kill test (criterion 8) is in storage-kill.e2e.ts.
-import { expect, type Page, test } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { expect, test } from '../persistent-context'
 
 const HARNESS = './harness/storage.html'
 

@@ -1,7 +1,8 @@
 // The storage budgets of docs/specs/03-storage-worker.md, measured on the fixture through the
 // harness page. CPU throttling does not reach workers, so these run unthrottled and are held to
 // the phone budgets.
-import { type Page, test } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { test } from '../persistent-context'
 import { budgets } from './budgets'
 import { FIXTURE } from './fixture-shape'
 import { median, percentile, report } from './measure'
