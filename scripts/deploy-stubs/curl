@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Fake curl for /healthz: the build id the running container's image serves.
+S=$STUB_STATE
+[ -f "$S/container" ] || exit 7
+id=$(cat "$S/container")
+[ -f "$S/serves/$id" ] || exit 22
+printf '{"buildId":"%s"}' "$(cat "$S/serves/$id")"

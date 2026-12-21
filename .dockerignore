@@ -1,0 +1,20 @@
+# Only what `bun run build` needs reaches the build stage; the runtime stage copies dist/ and two
+# scripts from it.
+.git
+.github
+.env
+.env.*
+*.local
+node_modules
+dist
+docs
+spikes
+tests
+test-results
+playwright-report
+.bun-cache
+*.md
+LICENSE
+Dockerfile
+.dockerignore
+compose.yaml

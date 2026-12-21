@@ -1,0 +1,29 @@
+# The deployed app (docs/hosting.md). scripts/deploy.sh pulls the CI-built
+# ghcr.io/<owner>/fjader:sha-<commit> image and tags it fjader:latest; this file only runs it.
+# Settings come from .env next to this file (copy .env.example; never commit .env).
+services:
+  fjader:
+    image: fjader:latest
+    pull_policy: never
+    container_name: fjader
+    restart: unless-stopped
+    init: true
+    # Published on the host's loopback only: an HTTPS reverse proxy on the same host reaches it.
+    ports:
+      - "127.0.0.1:${FJADER_PORT:?set FJADER_PORT in .env}:8080"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cpus: "0.5"
+    mem_limit: 256m
+    memswap_limit: 256m
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

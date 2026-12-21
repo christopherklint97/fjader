@@ -13,7 +13,7 @@ The app installs to a home screen, starts with no network, and moves from one bu
 
 ## Contracts provided
 
-**Build.** `scripts/build-sw.ts` runs after `vite build`. It lists every file in `dist/`, bundles `src/sw/sw.ts` into `dist/sw.js` as one file, and defines two constants in it: `__BUILD_ID__` and `__PRECACHE__` (the list of relative URLs, with `index.html` first).
+**Build.** `scripts/build-sw.ts` runs after `vite build`. It lists every file in `dist/`, bundles `src/sw/sw.ts` into `dist/sw.js` as one file, and defines two constants in it: `__BUILD_ID__` and `__PRECACHE__` (the list of relative URLs, with `index.html` first). It also writes the same list as a JSON array to `dist/precache.json`, which `scripts/check-deploy.ts` (package 17) reads to request every precached file after a deploy.
 
 **`src/sw/install.ts`**: pure functions, unit-tested without a browser.
 

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { buildIdOf, headersFor, parseHeaderRules, serve } from './serve'
+import { acceptsGzip, buildIdOf, headersFor, parseHeaderRules, serve } from './serve'
 
 const HEADERS = `# test rules
 /assets/*
@@ -29,6 +29,11 @@ beforeAll(() => {
 		'<!doctype html><html><head><meta name="fjader-build" content="abc1234"></head><body><div id="root"></div></body></html>',
 	)
 	writeFileSync(path.join(dist, 'assets', 'app-1234.js'), 'console.log(1)')
+	writeFileSync(
+		path.join(dist, 'assets', 'big-1234.js'),
+		`${'console.log("fjader");\n'.repeat(500)}`,
+	)
+	writeFileSync(path.join(dist, 'assets', 'photo.png'), new Uint8Array(2000))
 	writeFileSync(path.join(dist, 'assets', 'sqlite3.wasm'), new Uint8Array([0, 97, 115, 109]))
 	writeFileSync(path.join(dist, '_headers'), HEADERS)
 	symlinkSync(path.join(base, 'package.json'), path.join(dist, 'escape.json'))
@@ -139,6 +144,70 @@ describe('serve.ts', () => {
 		expect((await fetch(`${origin}/`, { method: 'POST' })).status).toBe(405)
 		const head = await fetch(`${origin}/`, { method: 'HEAD' })
 		expect(head.status).toBe(200)
+	})
+})
+
+describe('compression', () => {
+	const big = 'console.log("fjader");\n'.repeat(500)
+
+	test('sends gzip to a client that accepts it, with Vary', async () => {
+		const res = await fetch(`${origin}/assets/big-1234.js`, {
+			headers: { 'Accept-Encoding': 'gzip, br' },
+			decompress: false,
+		} as RequestInit)
+		expect(res.status).toBe(200)
+		expect(res.headers.get('content-encoding')).toBe('gzip')
+		expect(res.headers.get('vary')).toBe('Accept-Encoding')
+		expect(res.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
+		const body = new Uint8Array(await res.arrayBuffer())
+		expect(body.byteLength).toBeLessThan(big.length)
+		expect(new TextDecoder().decode(Bun.gunzipSync(body))).toBe(big)
+	})
+
+	test('sends the plain file to a client that does not accept gzip', async () => {
+		const res = await fetch(`${origin}/assets/big-1234.js`, {
+			headers: { 'Accept-Encoding': 'identity' },
+			decompress: false,
+		} as RequestInit)
+		expect(res.headers.get('content-encoding')).toBeNull()
+		expect(res.headers.get('vary')).toBe('Accept-Encoding')
+		expect(await res.text()).toBe(big)
+	})
+
+	test('HEAD sends the same headers without a body', async () => {
+		const res = await fetch(`${origin}/assets/big-1234.js`, {
+			method: 'HEAD',
+			headers: { 'Accept-Encoding': 'gzip' },
+			decompress: false,
+		} as RequestInit)
+		expect(res.status).toBe(200)
+		expect(res.headers.get('content-encoding')).toBe('gzip')
+		expect((await res.arrayBuffer()).byteLength).toBe(0)
+	})
+
+	test('does not compress images, or files that would not get smaller', async () => {
+		const png = await fetch(`${origin}/assets/photo.png`, {
+			headers: { 'Accept-Encoding': 'gzip' },
+			decompress: false,
+		} as RequestInit)
+		expect(png.headers.get('content-encoding')).toBeNull()
+		expect(png.headers.get('vary')).toBeNull()
+		const tiny = await fetch(`${origin}/assets/app-1234.js`, {
+			headers: { 'Accept-Encoding': 'gzip' },
+			decompress: false,
+		} as RequestInit)
+		expect(tiny.headers.get('content-encoding')).toBeNull()
+		expect(await tiny.text()).toBe('console.log(1)')
+	})
+
+	test('reads Accept-Encoding with q-values', () => {
+		expect(acceptsGzip('gzip')).toBe(true)
+		expect(acceptsGzip('deflate, gzip;q=0.5')).toBe(true)
+		expect(acceptsGzip('gzip;q=0')).toBe(false)
+		expect(acceptsGzip('*')).toBe(true)
+		expect(acceptsGzip('*;q=0, gzip')).toBe(true)
+		expect(acceptsGzip('br')).toBe(false)
+		expect(acceptsGzip(null)).toBe(false)
 	})
 })
 

@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+S=$STUB_STATE
+case "$*" in
+'remote get-url origin') echo "https://github.com/Owner/fjader.git" ;;
+'rev-parse --git-dir') echo .git ;;
+'rev-parse --git-common-dir') if [ -f "$S/worktree" ]; then echo /elsewhere/.git; else echo .git; fi ;;
+'branch --show-current') echo main ;;
+'diff --quiet HEAD') ;;
+'pull --ff-only -q') cp "$S/origin-main" "$S/head" ;;
+'rev-parse HEAD') cat "$S/head" ;;
+log*) echo "$(cut -c1-7 "$S/head") a commit" ;;
+*) echo "unexpected git $*" >&2; exit 99 ;;
+esac
