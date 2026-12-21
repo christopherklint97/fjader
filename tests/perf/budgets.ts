@@ -1,0 +1,60 @@
+// The performance budgets of docs/PLAN.md section 6, the single table every budget test reads.
+// Times are in milliseconds unless the name says otherwise. In CI both engines are held to the
+// phone values (architecture.md section 13); `desktop` is for runs on a desktop machine.
+// Where the plan gives one figure ("same"), both values are that figure.
+
+export interface Budget {
+	phone: number
+	desktop: number
+}
+
+const same = (value: number): Budget => ({ phone: value, desktop: value })
+
+export const budgets = {
+	openProject: {
+		/** Open a project to an editable cursor at the last position, app installed, cold. */
+		cold: { phone: 1500, desktop: 800 },
+		/** The same, warm. The plan gives no desktop figure; the phone one applies. */
+		warm: same(500),
+		/** Of which: starting the storage worker to the tree loaded. */
+		workerToTree: same(300),
+	},
+	keystroke: {
+		/** Key event to the first frame after the edit is applied, 95th percentile. */
+		p95: { phone: 32, desktop: 16 },
+		/** 99th percentile. The plan gives no desktop figure; the phone one applies. */
+		p99: same(100),
+		/** Known exception: in the 10,000-word scene keystrokes are measured unthrottled. */
+		longSceneUnthrottled: true,
+	},
+	/** Jump to any scene, from choosing it to text painted and editable. */
+	jumpToScene: { phone: 200, desktop: 100 },
+	/** Load one scene's document from storage, including one with 200 logged changes. */
+	loadScene: same(50),
+	/** Project-wide search for a word or phrase, first results shown. */
+	search: { phone: 150, desktop: 80 },
+	/** Project-wide regular-expression search. */
+	regexSearch: { phone: 1500, desktop: 500 },
+	/** Page count updated after an edit (screenplay, 120 pages), off the main thread. */
+	pageCount: { phone: 100, desktop: 50 },
+	/** Scroll position shift when scenes mount or unmount, in CSS px. */
+	scrollShiftPx: same(1),
+	/** Longest blank area during a fast scroll. */
+	blankDuringScroll: same(100),
+	/** Write batch in the storage worker, 95th percentile. */
+	writeBatchP95: same(20),
+	/** Snapshot one scene. */
+	snapshotScene: same(50),
+	restoreScene: {
+		/** Restore one scene of up to 3,000 words from a snapshot. */
+		upTo3000Words: same(100),
+		/** Restore the 10,000-word scene. */
+		words10000: same(250),
+	},
+	/** JavaScript heap with the project open, in MB (an automated guard). */
+	heapMb: same(50),
+	/** Stored size of the test project before snapshots, in MB. */
+	storedSizeMb: same(30),
+	/** Typing lost if the app is killed. */
+	typingLost: same(1000),
+} as const satisfies Record<string, unknown>

@@ -1,0 +1,35 @@
+{
+	"name": "fjader",
+	"version": "0.0.0",
+	"private": true,
+	"license": "AGPL-3.0-only",
+	"type": "module",
+	"packageManager": "bun@1.5.0",
+	"scripts": {
+		"dev": "vite",
+		"build": "vite build && bun scripts/build-sw.ts",
+		"preview": "bun scripts/serve.ts dist",
+		"lint": "biome check --error-on-warnings .",
+		"check:imports": "bun scripts/check-imports.ts",
+		"check:playwright": "bun scripts/check-playwright-version.ts",
+		"typecheck": "tsc --noEmit",
+		"test": "bun test ./src ./scripts ./tests",
+		"test:e2e": "playwright test --project=chromium --project=webkit",
+		"test:perf": "playwright test --project=perf-chromium --project=perf-webkit --workers=1"
+	},
+	"dependencies": {
+		"react": "19.3.1",
+		"react-dom": "19.3.1"
+	},
+	"devDependencies": {
+		"@axe-core/playwright": "4.14.1",
+		"@biomejs/biome": "2.6.11",
+		"@playwright/test": "1.66.1",
+		"@types/bun": "1.5.0",
+		"@types/react": "19.3.4",
+		"@types/react-dom": "19.3.0",
+		"@vitejs/plugin-react": "6.3.1",
+		"typescript": "7.1.2",
+		"vite": "8.4.5"
+	}
+}

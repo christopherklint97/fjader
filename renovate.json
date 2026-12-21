@@ -1,0 +1,12 @@
+{
+	"$schema": "https://docs.renovatebot.com/renovate-schema.json",
+	"extends": ["github>christopherklint97/renovate-config"],
+	"packageRules": [
+		{
+			"description": "The browser job runs in the Playwright container of the same version as @playwright/test; scripts/check-playwright-version.ts fails when they differ, so they update in one pull request.",
+			"matchPackageNames": ["@playwright/test", "mcr.microsoft.com/playwright"],
+			"groupName": "Playwright",
+			"groupSlug": "playwright"
+		}
+	]
+}

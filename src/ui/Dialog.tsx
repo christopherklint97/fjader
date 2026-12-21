@@ -1,0 +1,58 @@
+// A modal dialog on the native <dialog> element, so that focus trapping, the backdrop and
+// Escape are the browser's (architecture.md section 14). Focus moves into the dialog when it
+// opens and returns to where it was when it closes.
+import { type ReactNode, useEffect, useId, useRef } from 'react'
+import { t } from '../i18n'
+
+export interface DialogProps {
+	open: boolean
+	/** Called when the writer closes the dialog (Escape or the close button). */
+	onClose: () => void
+	title: string
+	children: ReactNode
+	className?: string
+}
+
+export function Dialog({ open, onClose, title, children, className }: DialogProps) {
+	const ref = useRef<HTMLDialogElement>(null)
+	const returnFocusTo = useRef<HTMLElement | null>(null)
+	const titleId = useId()
+
+	useEffect(() => {
+		const dialog = ref.current
+		if (!dialog) return
+		if (open && !dialog.open) {
+			returnFocusTo.current =
+				document.activeElement instanceof HTMLElement ? document.activeElement : null
+			dialog.showModal()
+		} else if (!open && dialog.open) {
+			dialog.close()
+		}
+	}, [open])
+
+	// Closing by unmounting still returns focus.
+	useEffect(() => () => returnFocusTo.current?.focus(), [])
+
+	return (
+		<dialog
+			ref={ref}
+			className={['fj-dialog', className].filter(Boolean).join(' ')}
+			aria-labelledby={titleId}
+			onClose={() => {
+				returnFocusTo.current?.focus()
+				returnFocusTo.current = null
+				if (open) onClose()
+			}}
+		>
+			<header className="fj-dialog__header">
+				<h2 id={titleId} className="fj-dialog__title">
+					{title}
+				</h2>
+				<button type="button" className="fj-button" onClick={() => ref.current?.close()}>
+					{t('dialog.close')}
+				</button>
+			</header>
+			<div className="fj-dialog__body">{children}</div>
+		</dialog>
+	)
+}
