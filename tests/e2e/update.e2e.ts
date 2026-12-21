@@ -63,9 +63,14 @@ test('1. after one online visit the app starts with the network off, without a r
 	await server.resetRequests()
 	const failed: string[] = []
 	const network: string[] = []
-	page.on('requestfailed', (request) => failed.push(request.url()))
+	// The page's update check (a fetch of sw.js by the browser, which WebKit reports as the page's
+	// request) runs after the start and is allowed to fail offline; nothing else may need the network.
+	const updateCheck = (url: string) => new URL(url).pathname === '/sw.js'
+	page.on('requestfailed', (request) => {
+		if (!updateCheck(request.url())) failed.push(request.url())
+	})
 	page.on('response', (response) => {
-		if (!response.fromServiceWorker()) network.push(response.url())
+		if (!response.fromServiceWorker() && !updateCheck(response.url())) network.push(response.url())
 	})
 	await context.setOffline(true)
 	await page.reload()
@@ -257,13 +262,15 @@ test.describe('without a service worker', () => {
 	test('10. a script that fails to load reloads the page once, and not again within 30 seconds', async ({
 		page,
 		server,
-		documents,
 	}) => {
 		await server.fault(server.a.entry, '404')
 		await page.goto(server.url)
-		await expect.poll(() => documents.builds(page).length).toBe(2)
+		// Count the loads of the document at the server: the first load may reload before its
+		// DOMContentLoaded, so the in-page record can miss it.
+		const loads = async () => (await server.requests()).filter((p) => p === '/').length
+		await expect.poll(loads).toBe(2)
 		await page.waitForTimeout(5000)
-		expect(documents.builds(page)).toEqual([server.a.id, server.a.id])
+		expect(await loads()).toBe(2)
 		expect(await page.evaluate(() => sessionStorage.getItem('fjader-recovery'))).toMatch(/^\d+$/)
 	})
 })

@@ -68,7 +68,10 @@ export class Documents {
 		const mixed: string[] = []
 		for (const { build, url } of this.resources) {
 			const parsed = new URL(url)
-			if (parsed.origin !== origin || !/\.(js|css)$/.test(parsed.pathname)) continue
+			// sw.js is the worker's script, which WebKit lists among the page's resources when the
+			// page registers it or checks for an update; it is not a file of the document.
+			if (parsed.origin !== origin || parsed.pathname === '/sw.js') continue
+			if (!/\.(js|css)$/.test(parsed.pathname)) continue
 			const list = build ? lists.get(build) : undefined
 			if (!list) {
 				mixed.push(`${url} loaded by a document of unknown build ${build}`)
