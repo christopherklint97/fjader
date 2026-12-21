@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-b/
 .env
 .env.*
 !.env.example

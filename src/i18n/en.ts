@@ -11,6 +11,8 @@ export const en = {
 	'project.loading': 'Opening project {id}…',
 	'dialog.close': 'Close',
 	'toast.dismiss': 'Dismiss',
+	'update.ready': 'A new version is ready',
+	'update.now': 'Update now',
 	'block.paragraph': 'Paragraph',
 	'block.heading1': 'Heading 1',
 	'block.heading2': 'Heading 2',

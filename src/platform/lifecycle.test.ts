@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { BEFORE_RELOAD_LIMIT_MS, beforeReload, onHidden, reloadApp } from './lifecycle'
+import {
+	BEFORE_RELOAD_LIMIT_MS,
+	beforeReload,
+	onHidden,
+	reloadApp,
+	runBeforeReload,
+} from './lifecycle'
 
 // A minimal stand-in for the browser globals the module uses.
 const saved = {
@@ -76,5 +82,24 @@ describe('reloadApp', () => {
 		expect(waited).toBeLessThan(BEFORE_RELOAD_LIMIT_MS + 400)
 		offHang()
 		offFail()
+	})
+})
+
+describe('runBeforeReload', () => {
+	test('awaits every callback and does not reload', async () => {
+		const done: string[] = []
+		const offA = beforeReload(async () => {
+			await Bun.sleep(20)
+			done.push('a')
+		})
+		const offB = beforeReload(async () => {
+			await Bun.sleep(5)
+			done.push('b')
+		})
+		await runBeforeReload()
+		expect(done.sort()).toEqual(['a', 'b'])
+		expect(reloads).toBe(0)
+		offA()
+		offB()
 	})
 })

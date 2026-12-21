@@ -8,6 +8,8 @@
 	"scripts": {
 		"dev": "vite",
 		"build": "vite build && bun scripts/build-sw.ts",
+		"build:second": "vite build --outDir dist-b && bun scripts/build-sw.ts dist-b",
+		"icons": "bun scripts/make-icons.ts",
 		"preview": "bun scripts/serve.ts dist",
 		"lint": "biome check --error-on-warnings .",
 		"check:imports": "bun scripts/check-imports.ts",

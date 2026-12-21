@@ -5,6 +5,7 @@ import { ErrorBoundary } from './ErrorBoundary'
 import { LibraryScreen } from './LibraryScreen'
 import { ProjectScreen } from './ProjectScreen'
 import { routeHref, useRoute } from './route'
+import { UpdateNotice } from './UpdateNotice'
 
 /** Marked once, when the shell first renders; the performance tests read it. */
 export const FIRST_RENDER_MARK = 'fjader:first-render'
@@ -26,6 +27,7 @@ export function App() {
 						<a href={routeHref({ screen: 'library' })}>{t('app.name')}</a>
 					</h1>
 				</header>
+				<UpdateNotice />
 				{route.screen === 'project' ? (
 					<ProjectScreen key={route.projectId} projectId={route.projectId} />
 				) : (

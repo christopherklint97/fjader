@@ -1,0 +1,20 @@
+# Cache headers (docs/specs/architecture.md section 11), in the format Cloudflare Pages and Netlify
+# read. scripts/serve.ts applies the same file, and sends Cache-Control: no-store with every 404.
+
+# Hashed names: the name changes when the content does.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# WebKit shows a stored document without revalidating when it restores a page.
+/
+  Cache-Control: no-store
+/index.html
+  Cache-Control: no-store
+
+# A stale copy keeps a device on an old build.
+/sw.js
+  Cache-Control: no-cache
+/manifest.webmanifest
+  Cache-Control: no-cache
+/precache.json
+  Cache-Control: no-cache
