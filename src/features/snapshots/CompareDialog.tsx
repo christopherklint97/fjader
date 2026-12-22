@@ -5,7 +5,6 @@ import { t } from '../../i18n'
 import { useProject } from '../../project'
 import type { SnapshotMeta } from '../../storage/protocol'
 import { Dialog } from '../../ui/Dialog'
-import { showToast } from '../../ui/toasts'
 import { type Change, compareWithCurrent } from './compare'
 import { kindLabel } from './labels'
 import { restoreSnapshot } from './restore'
@@ -47,24 +46,25 @@ export function CompareDialog({
 	onClose,
 }: {
 	snapshot: SnapshotMeta
-	/** Called when the comparison is closed, or the version was restored. */
-	onClose: () => void
+	/** Called when the comparison is closed; `restored` when the version was restored. */
+	onClose: (restored: boolean) => void
 }) {
 	const project = useProject()
 	const comparison = useComparison(snapshot)
 	const [confirming, setConfirming] = useState(false)
 	const [working, setWorking] = useState(false)
+	// Shown here, not as a toast: a toast cannot be seen or heard behind an open modal.
+	const [error, setError] = useState<string | null>(null)
 
 	async function restore() {
 		setWorking(true)
 		try {
 			await restoreSnapshot(project, snapshot.id)
-			showToast(t('snapshots.restored'))
-			onClose()
-		} catch (error) {
-			showToast(
+			onClose(true)
+		} catch (failure) {
+			setError(
 				t('snapshots.restoreFailed', {
-					message: error instanceof Error ? error.message : String(error),
+					message: failure instanceof Error ? failure.message : String(failure),
 				}),
 			)
 			setConfirming(false)
@@ -76,7 +76,7 @@ export function CompareDialog({
 	return (
 		<Dialog
 			open
-			onClose={onClose}
+			onClose={() => onClose(false)}
 			title={t('snapshots.compare.title', { name: kindLabel(snapshot) })}
 			className="fj-compare"
 		>
@@ -92,6 +92,7 @@ export function CompareDialog({
 						{t('snapshots.restore')}
 					</button>
 				</div>
+				{error ? <p role="alert">{error}</p> : null}
 				{comparison.status === 'loading' ? <p role="status">{t('snapshots.loading')}</p> : null}
 				{comparison.status === 'failed' ? (
 					<p role="alert">{t('snapshots.compare.failed', { message: comparison.message })}</p>
@@ -151,10 +152,16 @@ function Changes({ changes }: { changes: Change[] }) {
 						{change.parts.map((part, i) =>
 							part.kind === 'removed' ? (
 								// biome-ignore lint/suspicious/noArrayIndexKey: parts have no identity
-								<del key={i}>{part.text}</del>
+								<del key={i}>
+									<span className="fj-visually-hidden">{t('snapshots.compare.removed')}</span>
+									{part.text}
+								</del>
 							) : part.kind === 'added' ? (
 								// biome-ignore lint/suspicious/noArrayIndexKey: parts have no identity
-								<ins key={i}>{part.text}</ins>
+								<ins key={i}>
+									<span className="fj-visually-hidden">{t('snapshots.compare.added')}</span>
+									{part.text}
+								</ins>
 							) : (
 								// biome-ignore lint/suspicious/noArrayIndexKey: parts have no identity
 								<span key={i}>{part.text}</span>

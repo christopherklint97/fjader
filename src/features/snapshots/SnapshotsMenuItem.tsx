@@ -5,6 +5,7 @@ import { useProject } from '../../project'
 import { MenuItem } from '../../ui/Menu'
 import { openPanel } from '../../ui/panels'
 import { showToast } from '../../ui/toasts'
+import { snapshotsChanged } from './use-snapshots'
 
 export function SnapshotsMenuItem() {
 	return <MenuItem onSelect={() => openPanel('snapshots')}>{t('snapshots.menu')}</MenuItem>
@@ -21,7 +22,10 @@ export function SnapshotShortcut() {
 			return
 		}
 		storage.createSnapshot(sceneId, 'manual').then(
-			() => showToast(t('snapshots.taken')),
+			() => {
+				showToast(t('snapshots.taken'))
+				snapshotsChanged()
+			},
 			(error: unknown) =>
 				showToast(
 					t('snapshots.takeFailed', {

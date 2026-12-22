@@ -43,6 +43,9 @@ export class WriteQueue {
 	/** Scenes opened and not yet closed. A read of one of them (an export, a backup, a prefetch)
 	 * is not a new sitting: only a scene that was closed, or never opened, becomes fresh. */
 	private open = new Set<SceneId>()
+	/** Scenes whose automatic snapshot could not be stored (the database was full): their update
+	 * is stored without one, instead of failing again. Cleared when the scene is opened. */
+	private skipAuto = new Set<SceneId>()
 	/** Scenes whose part of a batch was refused as invalid. Their later updates are refused too
 	 * until the scene is opened again, so that no update is stored past a gap. */
 	private refused = new Set<SceneId>()
@@ -70,6 +73,7 @@ export class WriteQueue {
 			this.fresh.add(sceneId)
 		}
 		this.refused.delete(sceneId)
+		this.skipAuto.delete(sceneId)
 	}
 
 	closed(sceneId: SceneId): void {
@@ -236,7 +240,18 @@ export class WriteQueue {
 				throw new InvalidPart(`change ${update.seq} is not a document update: ${String(error)}`)
 			}
 			if (!inserted && this.fresh.has(sceneId)) {
-				await beforeFirstUpdate(this.ctx, sceneId)
+				// The snapshot is a courtesy: when it cannot be stored, the writer's change still is.
+				if (!this.skipAuto.has(sceneId)) {
+					try {
+						await db.transaction(() => beforeFirstUpdate(this.ctx, sceneId))
+					} catch (error) {
+						if (error instanceof TransactionLost) {
+							// The whole batch is rolled back and retried, without the snapshot.
+							this.skipAuto.add(sceneId)
+							throw error
+						}
+					}
+				}
 				first = true
 			}
 			await db.run('INSERT INTO doc_update (scene_id, seq, at, bytes) VALUES (?, ?, ?, ?)', [

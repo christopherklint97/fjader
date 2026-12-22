@@ -209,6 +209,8 @@ export const en = {
 	'snapshots.compare.identical': 'This version is the same as the current text.',
 	'snapshots.compare.skipped.one': '1 unchanged paragraph skipped',
 	'snapshots.compare.skipped.other': '{count} unchanged paragraphs skipped',
+	'snapshots.compare.removed': 'removed: ',
+	'snapshots.compare.added': 'added: ',
 	'snapshots.compare.failed': 'Could not compare: {message}',
 	'snapshots.restore': 'Restore this version',
 	'snapshots.restore.title': 'Restore this version?',

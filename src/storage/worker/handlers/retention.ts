@@ -2,7 +2,7 @@
 // function; `applyRetention` runs it and the project-wide size cap after an insert.
 import type { SceneId, SnapshotId } from '../../../model/types'
 import type { SnapshotKind } from '../../protocol'
-import type { Db } from '../db'
+import { type Db, num } from '../db'
 
 /** The newest snapshots of a scene that are always kept. */
 export const KEEP_NEWEST = 10
@@ -71,12 +71,12 @@ export async function applyRetention(
 	).map((r) => ({ id: r[0] as string, createdAt: Number(r[1]), kind: r[2] as SnapshotKind }))
 	for (const id of thin(own, now)) await db.run('DELETE FROM snapshot WHERE id = ?', [id])
 
+	// The sum alone is cheap; the rows are read only when the cap is passed.
+	let total = await num(db, "SELECT coalesce(sum(bytes), 0) FROM snapshot WHERE kind != 'manual'")
+	if (total <= capBytes) return
 	const rows = await db.all(
 		"SELECT id, scene_id, bytes FROM snapshot WHERE kind != 'manual' ORDER BY created_at, id",
 	)
-	let total = 0
-	for (const r of rows) total += Number(r[2])
-	if (total <= capBytes) return
 	const newest = new Map<string, string>()
 	for (const r of rows) newest.set(r[1] as string, r[0] as string) // later rows are newer
 	for (const r of rows) {

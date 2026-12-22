@@ -22,8 +22,9 @@ function metaOf(row: readonly unknown[]): SnapshotMeta {
 		id: row[0] as SnapshotId,
 		sceneId: row[1] as SceneId,
 		createdAt: Number(row[2]),
-		kind: row[3] as SnapshotKind,
-		name: (row[4] as string | null) ?? null,
+		// A file from elsewhere may hold anything.
+		kind: KINDS.includes(row[3] as SnapshotKind) ? (row[3] as SnapshotKind) : 'manual',
+		name: typeof row[4] === 'string' ? row[4] : null,
 		words: Number(row[5]),
 	}
 }

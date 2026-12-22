@@ -123,7 +123,7 @@
 	flex-direction: column;
 }
 
-.fj-compare .fj-dialog__body {
+.fj-compare > .fj-dialog__body {
 	flex: 1 1 auto;
 	min-height: 0;
 	padding: 0;
@@ -141,4 +141,15 @@
 		border-radius: 0;
 		padding-bottom: env(safe-area-inset-bottom);
 	}
+}
+
+/* Read by screen readers, which do not announce removed and added text on their own. */
+.fj-visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
 }

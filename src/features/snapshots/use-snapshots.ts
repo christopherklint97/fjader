@@ -15,6 +15,13 @@ export function useCurrentScene(): SceneId | null {
 	return id !== null && store.node(id)?.kind === 'scene' ? id : null
 }
 
+const listeners = new Set<() => void>()
+
+/** Tells open panels that a snapshot was taken elsewhere (the shortcut). */
+export function snapshotsChanged(): void {
+	for (const listener of [...listeners]) listener()
+}
+
 export type SnapshotList =
 	| { status: 'loading' }
 	| { status: 'ready'; snapshots: SnapshotMeta[] }
@@ -48,6 +55,7 @@ export function useSnapshots(sceneId: SceneId | null): [SnapshotList, () => Prom
 		if (sceneId === null) return
 		setList({ status: 'loading' })
 		let armed = true
+		const onChanged = () => void reload()
 		reload()
 		const stop = storage.on((event) => {
 			if (armed && event.type === 'durable' && event.sceneId === sceneId) {
@@ -55,9 +63,11 @@ export function useSnapshots(sceneId: SceneId | null): [SnapshotList, () => Prom
 				void reload()
 			}
 		})
+		listeners.add(onChanged)
 		return () => {
 			armed = false
 			stop()
+			listeners.delete(onChanged)
 		}
 	}, [storage, sceneId, reload])
 

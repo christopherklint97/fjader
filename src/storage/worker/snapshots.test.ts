@@ -137,18 +137,21 @@ describe('automatic rule', () => {
 		expect(await autos(t, scene.id)).toHaveLength(1)
 	})
 
-	test('2: none when the newest snapshot is 10 minutes old, one when it is 31', async () => {
+	test('2: none when the newest snapshot is 10 or 30 minutes old, one when it is 31', async () => {
 		const t = start()
 		const { scene, typist } = await prepared(t)
 		await t.call('createSnapshot', scene.id, 'manual')
 		env.clock.now = T0 + 10 * MINUTE
 		await sitting(t, typist, 'ten minutes later ')
 		expect(await autos(t, scene.id)).toHaveLength(0)
-		env.clock.now = T0 + 41 * MINUTE // 31 minutes after the manual snapshot, which is still the newest
-		await sitting(t, typist, 'much later ', false)
+		env.clock.now = T0 + 30 * MINUTE
+		await sitting(t, typist, 'thirty minutes later ')
+		expect(await autos(t, scene.id)).toHaveLength(0)
+		env.clock.now = T0 + 31 * MINUTE // the manual snapshot is still the newest
+		await sitting(t, typist, 'thirty-one minutes later ', false)
 		const found = await autos(t, scene.id)
 		expect(found).toHaveLength(1)
-		expect(found[0]?.createdAt).toBe(T0 + 41 * MINUTE)
+		expect(found[0]?.createdAt).toBe(T0 + 31 * MINUTE)
 	})
 
 	test('2: none for a scene with no words', async () => {
@@ -197,12 +200,34 @@ describe('automatic rule', () => {
 	test('the snapshot and the update are stored together', async () => {
 		const t = start()
 		const { scene, typist } = await prepared(t)
-		t.faults.failCommits = 1
+		let failing = true
+		t.faults.failStatement = (sql) => failing && sql.startsWith('INSERT INTO doc_update')
 		const u = typist.type('x ')
 		t.append(scene.id, u.seq, u.bytes)
+		await t.until((e) => e.type === 'write-error' && e.sceneId === scene.id)
+		// The update did not go in, so neither did the snapshot taken before it.
+		expect(await autos(t, scene.id)).toHaveLength(0)
+		failing = false
 		await t.until((e) => e.type === 'durable' && e.seq >= u.seq)
 		expect(await autos(t, scene.id)).toHaveLength(1)
 		expect(durableSeq(t.events, scene.id)).toBeGreaterThanOrEqual(u.seq)
+	})
+
+	test('a snapshot that cannot be stored does not stop the update being stored', async () => {
+		const t = start()
+		const { scene, typist } = await prepared(t)
+		t.faults.failStatement = (sql) => (sql.startsWith('INSERT INTO snapshot') ? 'full' : false)
+		const u = typist.type('x ')
+		t.append(scene.id, u.seq, u.bytes)
+		await t.until((e) => e.type === 'durable' && e.seq >= u.seq)
+		expect(await autos(t, scene.id)).toHaveLength(0)
+		t.faults.failStatement = (sql) => sql.startsWith('INSERT INTO snapshot')
+		t.closeDoc(scene.id)
+		await t.call('openDocs', [scene.id])
+		const v = typist.type('y ')
+		t.append(scene.id, v.seq, v.bytes)
+		await t.until((e) => e.type === 'durable' && e.seq >= v.seq)
+		expect(await autos(t, scene.id)).toHaveLength(0)
 	})
 })
 
@@ -272,6 +297,29 @@ describe('retention in the worker', () => {
 			Array.from({ length: keptOlder.length }, (_, k) => T0 + (goneOlder + k) * MINUTE),
 		)
 		expect((await list(t, 's0')).map((s) => s.id)).toContain(manual.id)
+	})
+})
+
+describe('the cap and a scene’s newest', () => {
+	test('3: a scene’s only snapshot stays even when the cap cannot be met without it', async () => {
+		const t = start({ ...FAST, snapshotCapBytes: 100_000 })
+		const { scene } = await createProject(t)
+		let ord = scene.ord
+		const ids = [scene.id]
+		for (let i = 0; i < 5; i++) {
+			ord = keyBetween(ord, null)
+			const doc = prose.schema.node('doc', null, [
+				prose.schema.node('paragraph', null, [prose.schema.text('word '.repeat(6000) + i)]),
+			])
+			const row = node({ id: `n${i}`, kind: 'scene', ord, words: 6000 })
+			ids.push(row.id)
+			await t.call('createNodes', [{ ...row, state: stateFromDoc(doc) }])
+			env.clock.now = T0 + i * MINUTE
+			await t.call('createSnapshot', row.id, 'auto')
+		}
+		const rows = await t.db().all('SELECT scene_id, bytes FROM snapshot')
+		expect(rows.reduce((sum, r) => sum + Number(r[1]), 0)).toBeGreaterThan(100_000)
+		expect(rows.map((r) => r[0]).sort()).toEqual(ids.slice(1).sort())
 	})
 })
 

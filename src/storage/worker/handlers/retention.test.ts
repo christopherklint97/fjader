@@ -5,7 +5,6 @@ import type { SnapshotKind } from '../../protocol'
 import { thin } from './retention'
 
 const HOUR = 60 * 60 * 1000
-const DAY = 24 * HOUR
 // Wednesday 23 December 2026, noon local time.
 const NOW = new Date(2026, 11, 23, 12).getTime()
 /** Local noon, `days` days before NOW. */
@@ -71,6 +70,5 @@ describe('thin', () => {
 		const late = snap('late', new Date(2026, 11, 17, 23, 30).getTime())
 		const early = snap('early', new Date(2026, 11, 18, 0, 30).getTime())
 		expect(thin([...list, late, early], NOW)).toEqual([])
-		expect(DAY).toBeGreaterThan(0)
 	})
 })
