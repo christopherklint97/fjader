@@ -1091,14 +1091,14 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 	}
 
 	/** Replaces the cross-scene selection (typing, deleting, cutting, pasting), after `before`
-	 * (a cut's clipboard content) has settled. */
+	 * (a cut's clipboard write) has succeeded; when it fails the text stays. */
 	function editCross(insert: Insert, before?: Promise<unknown>): Promise<void> {
 		const sel = cross
 		if (!sel) return Promise.resolve()
 		const parts = partsOf(sel, sceneIds(), indexOf)
 		clearCross()
 		return hold(async () => {
-			await before?.catch(() => {})
+			await before
 			const caret = await replaceParts(editDeps, parts, insert)
 			if (caret) await placeCaret(caret)
 		})
@@ -1143,9 +1143,9 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 	}
 
 	/** Writes content to the system clipboard when it is ready (after the copy event). */
-	function writeLater(content: Promise<{ text: string; html: string }>) {
+	function writeLater(content: Promise<{ text: string; html: string }>): Promise<void> {
 		const clipboard = win?.navigator.clipboard
-		if (!clipboard) return
+		if (!clipboard) return Promise.reject(new Error('No clipboard'))
 		const Item = win && 'ClipboardItem' in win ? win.ClipboardItem : undefined
 		const blob = (type: 'text/plain' | 'text/html') =>
 			content.then((c) => new Blob([type === 'text/plain' ? c.text : c.html], { type }))
@@ -1155,6 +1155,7 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 				])
 			: content.then((c) => clipboard.writeText(c.text))
 		written.catch((error: unknown) => console.error(error))
+		return written
 	}
 
 	// ---------------------------------------------------------------- listeners
@@ -1220,11 +1221,12 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 		}
 		stop()
 		const { now, later } = clipboardFor(partsOf(sel, sceneIds(), indexOf))
+		let written: Promise<void> | undefined
 		if (now && event.clipboardData) {
 			event.clipboardData.setData('text/plain', now.text)
 			event.clipboardData.setData('text/html', now.html)
-		} else writeLater(later)
-		if (cut) void editCross(null, later)
+		} else written = writeLater(later)
+		if (cut) void editCross(null, written)
 	}
 	const onPaste = (event: ClipboardEvent) => {
 		if (!busy && (!cross || !event.clipboardData)) return
