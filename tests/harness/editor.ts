@@ -5,6 +5,8 @@ import '../../src/ui/tokens.css'
 import '../../src/editor/editor.css'
 import { Transform } from 'prosemirror-transform'
 import { createEditorPane, type EditorEvent, type EditorPane } from '../../src/editor'
+import { compareWithCurrent } from '../../src/features/snapshots/compare'
+import { restoreSnapshot } from '../../src/features/snapshots/restore'
 import { docFromYdoc } from '../../src/model/convert'
 import { plainText } from '../../src/model/text'
 import { openProject } from '../../src/project'
@@ -273,6 +275,46 @@ const editor = {
 				if (distance < best.distance) best = { sceneId: id, chars: stats.chars, distance }
 			}
 			return { sceneId: best.sceneId, chars: best.chars }
+		},
+		/** Restoring a snapshot of a scene shown in the editor (docs/specs/11-snapshots.md): from
+		 * the call to the text painted. The scene is changed after the snapshot, and the result is
+		 * checked. */
+		async restore(sceneId: string): Promise<number> {
+			const p = need(project, 'project')
+			await editor.perf.jump(sceneId)
+			const before = await editor.text(sceneId)
+			const snapshot = await p.storage.createSnapshot(sceneId, 'manual')
+			await editor.insertAtStart(sceneId, 'Changed after the snapshot. ')
+			await frame()
+			const start = performance.now()
+			await restoreSnapshot(p, snapshot.id)
+			await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
+			const ms = performance.now() - start
+			if ((await editor.text(sceneId)) !== before) throw new Error('the restore changed the text')
+			return ms
+		},
+		/** Comparing a snapshot of a scene with its text after a few words were changed
+		 * (docs/specs/11-snapshots.md): the whole comparison, from the stored state to the result. */
+		async compare(sceneId: string): Promise<{ ms: number; edits: number }> {
+			const p = need(project, 'project')
+			const snapshot = await p.storage.createSnapshot(sceneId, 'manual')
+			let edits = 0
+			await p.scenes.apply(sceneId, 'edit', (doc) => {
+				// A word at the start of every tenth paragraph.
+				const at: number[] = []
+				doc.forEach((node, offset, index) => {
+					if (index % 10 === 0 && node.isTextblock) at.push(offset + 1)
+				})
+				edits = at.length
+				const tr = new Transform(doc)
+				for (const pos of at.reverse()) tr.insert(pos, doc.type.schema.text('Changed '))
+				return tr
+			})
+			const start = performance.now()
+			const changes = await compareWithCurrent(p, snapshot)
+			const ms = performance.now() - start
+			if (!changes.some((c) => c.kind === 'paragraph')) throw new Error('nothing differs')
+			return { ms, edits }
 		},
 		latencyStart() {
 			meter = new LatencyMeter(document)

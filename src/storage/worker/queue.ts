@@ -40,6 +40,9 @@ export class WriteQueue {
 	private sceneAttempts = new Map<SceneId, number>()
 	/** Scenes opened in this session that have not received an update yet. */
 	private fresh = new Set<SceneId>()
+	/** Scenes opened and not yet closed. A read of one of them (an export, a backup, a prefetch)
+	 * is not a new sitting: only a scene that was closed, or never opened, becomes fresh. */
+	private open = new Set<SceneId>()
 	/** Scenes whose part of a batch was refused as invalid. Their later updates are refused too
 	 * until the scene is opened again, so that no update is stored past a gap. */
 	private refused = new Set<SceneId>()
@@ -62,11 +65,15 @@ export class WriteQueue {
 	}
 
 	opened(sceneId: SceneId): void {
-		this.fresh.add(sceneId)
+		if (!this.open.has(sceneId)) {
+			this.open.add(sceneId)
+			this.fresh.add(sceneId)
+		}
 		this.refused.delete(sceneId)
 	}
 
 	closed(sceneId: SceneId): void {
+		this.open.delete(sceneId)
 		this.fresh.delete(sceneId)
 	}
 

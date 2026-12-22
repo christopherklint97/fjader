@@ -6,6 +6,19 @@ import { tick } from './test-helpers'
 const at = (offset: number): Position => ({ sceneId: 's', offset })
 
 describe('Navigator', () => {
+	test('subscribe is called when a report moves to another scene, not within one', () => {
+		const nav = createNavigator({ initial: at(0), save: async () => {} })
+		let calls = 0
+		nav.subscribe(() => calls++)
+		nav.report('pane', at(5))
+		expect(calls).toBe(0)
+		nav.report('pane', { sceneId: 'other', offset: 0 })
+		expect(calls).toBe(1)
+		nav.report('pane', { sceneId: 'other', offset: 9 })
+		expect(calls).toBe(1)
+		nav.destroy()
+	})
+
 	test('goTo records the position being left; back and forward walk the history', () => {
 		const nav = createNavigator({ initial: at(0), save: async () => {} })
 		const went: number[] = []
