@@ -246,6 +246,45 @@ test.describe('with a keyboard and a mouse', () => {
 		expect(await head(page)).toEqual({ sceneId: span[0], offset: 8 })
 	})
 
+	test('compositions back to back replace a selection across scenes as one undo step', async ({
+		page,
+		browserName,
+	}) => {
+		test.skip(browserName !== 'chromium', 'composition is driven through the DevTools protocol')
+		test.setTimeout(120_000)
+		await openFixture(page)
+		const apple = await usesCommand(page)
+		const { span, before } = await selectAcross(page, 'scene-20-1', 'scene-20-3')
+		const cdp = await page.context().newCDPSession(page)
+		// Korean syllables: each composition ends as the next begins.
+		for (const syllable of ['한', '글']) {
+			await cdp.send('Input.imeSetComposition', {
+				text: syllable,
+				selectionStart: 1,
+				selectionEnd: 1,
+			})
+			await cdp.send('Input.insertText', { text: syllable })
+		}
+		await expect.poll(() => textsOf(page, span)).toEqual(replaced(before, '한글'))
+		expect(await head(page)).toEqual({ sceneId: span[0], offset: 9 })
+		await page.keyboard.press(apple ? 'Meta+z' : 'Control+z')
+		await expect.poll(() => textsOf(page, span)).toEqual(before)
+	})
+
+	test('a space typed as a composed word ends follows the word', async ({ page, browserName }) => {
+		test.skip(browserName !== 'chromium', 'composition is driven through the DevTools protocol')
+		test.setTimeout(120_000)
+		await openFixture(page)
+		const { span, before } = await selectAcross(page, 'scene-20-1', 'scene-20-3')
+		const cdp = await page.context().newCDPSession(page)
+		await cdp.send('Input.imeSetComposition', { text: 'wor', selectionStart: 3, selectionEnd: 3 })
+		await cdp.send('Input.imeSetComposition', { text: 'word', selectionStart: 4, selectionEnd: 4 })
+		await cdp.send('Input.insertText', { text: 'word' })
+		await cdp.send('Input.insertText', { text: ' ' })
+		await expect.poll(() => textsOf(page, span)).toEqual(replaced(before, 'word '))
+		expect(await head(page)).toEqual({ sceneId: span[0], offset: 12 })
+	})
+
 	test('keys typed while the caret waits for a scene to load land where it moved', async ({
 		page,
 	}) => {

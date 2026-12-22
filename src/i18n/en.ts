@@ -336,7 +336,13 @@ export const en = {
 	'editor.change.timeout': 'Nothing was changed: it took too long. Try again.',
 	'editor.change.failed': 'The change could not be completed. Undo puts the text back.',
 	'editor.cut.failed': 'Nothing was cut: the selection could not be copied.',
+	'editor.cut.changed':
+		'The selection was copied but not cut: it changed before the clipboard was ready.',
 	'editor.copy.failed': 'The selection could not be copied.',
+	'editor.compose.kept':
+		'The selection was not replaced: the manuscript changed while you typed. Your text is where you typed it.',
+	'editor.wait.timeout':
+		'A scene took too long to load. What you typed while it loaded was not applied.',
 	'editor.unreadable.newer':
 		'This scene was saved by a newer version of Fjäder and cannot be shown here. It is kept as it is.',
 	'editor.unreadable.corrupt':

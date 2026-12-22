@@ -2,7 +2,9 @@
 // as one scrolling column of slots, with an editor mounted in each slot near the viewport.
 import type { MarkType, Node as PMNode, Slice } from 'prosemirror-model'
 import { Selection, TextSelection, type Transaction } from 'prosemirror-state'
+import { Mapping } from 'prosemirror-transform'
 import type { EditorView } from 'prosemirror-view'
+import { ySyncPluginKey } from 'y-prosemirror'
 import { type MessageKey, t } from '../i18n'
 import { type ClipboardPiece, clipboardOf, partOf, pieceOf } from '../model/clipboard'
 import { docFromYdoc, SceneDocError } from '../model/convert'
@@ -104,6 +106,8 @@ const MARK_COMMANDS: Partial<Record<EditorCommand, string>> = {
 const HOLD_LIMIT_MS = 10_000
 /** How often the end of a composition looks whether ProseMirror has read the composed text. */
 const COMPOSE_SETTLE_MS = 30
+/** How often a composition with no end yet looks whether its editor still has focus. */
+const COMPOSE_WATCH_MS = 1000
 /** Keys that only modify others, or that an input method sends: not replayed. */
 const MODIFIER_KEYS = new Set([
 	'Shift',
@@ -126,6 +130,35 @@ const COMPOSITION_INPUT = new Set([
 ])
 
 type ClipboardText = { text: string; html: string }
+
+/** A composition (an input method, a dead key) that began over a cross-scene selection, from its
+ * compositionstart until its text has replaced the selection. Compositions that begin before the
+ * last one has ended join it. */
+interface Composition {
+	sel: ProjectSelection
+	span: string
+	parts: Part[]
+	sceneId: SceneId
+	view: EditorView
+	/** The composing scene's document when the composition began, and its steps since. */
+	start: PMNode
+	mapping: Mapping
+	/** What the compositions changed in the composing scene, in its document now; null while
+	 * nothing has been. */
+	range: { from: number; to: number } | null
+	/** The composing scene was changed from elsewhere (another pane, a restore) meanwhile. */
+	foreign: boolean
+	/** Watches the selection's other scenes. */
+	others: { changed(): boolean; stop(): void }
+	/** Between a compositionstart and its compositionend. */
+	active: boolean
+	/** Set while the end is waiting for ProseMirror to read the composed text. */
+	timer: ReturnType<typeof setTimeout> | undefined
+	/** Ends the wait in untilSettled. */
+	settled: (() => void) | null
+	/** Ends the composition when its compositionend never comes. */
+	watchdog: ReturnType<typeof setInterval> | undefined
+}
 
 /** A key press, as kept to be replayed. */
 interface KeyLike {
@@ -173,6 +206,8 @@ function isClipboardKey(e: KeyLike): boolean {
 
 /** A change given up after HOLD_LIMIT_MS. */
 class HoldTimeout extends Error {}
+/** A wait (a scene's load, a cut's clipboard write) given up after HOLD_LIMIT_MS. */
+class WaitTimeout extends Error {}
 /** A cut whose clipboard write failed: nothing is removed. */
 class CopyFailed extends Error {}
 /** A copy with nothing selected: nothing is written, and nothing is said. */
@@ -181,6 +216,7 @@ class NothingSelected extends Error {}
 /** What the writer is told when a change across scenes was not made. */
 function messageFor(error: unknown): MessageKey {
 	if (error instanceof HoldTimeout) return 'editor.change.timeout'
+	if (error instanceof WaitTimeout) return 'editor.wait.timeout'
 	if (error instanceof CopyFailed) return 'editor.cut.failed'
 	if (error instanceof EditRefused) {
 		if (error.reason === 'load') return 'editor.change.load'
@@ -188,6 +224,15 @@ function messageFor(error: unknown): MessageKey {
 		return 'editor.change.stale'
 	}
 	return 'editor.change.failed'
+}
+
+/** Waits for promise, at most HOLD_LIMIT_MS: then it throws WaitTimeout. */
+function limited<T>(promise: Promise<T>): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined
+	const limit = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => reject(new WaitTimeout()), HOLD_LIMIT_MS)
+	})
+	return Promise.race([promise, limit]).finally(() => clearTimeout(timer))
 }
 
 const nextFrame = () =>
@@ -248,9 +293,8 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 	/** Counts changes that failed: input queued before one is dropped, since it was typed for a
 	 * place the change did not make. */
 	let epoch = 0
-	/** A composition (an input method, a dead key) that began over a cross-scene selection: its
-	 * text replaces the selection when it ends. */
-	let composing: { sel: ProjectSelection; sceneId: SceneId; before: PMNode } | null = null
+	/** A composition over a cross-scene selection whose text has not yet replaced it. */
+	let composing: Composition | null = null
 	/** Scenes kept mounted while a cross-scene operation waits for them. */
 	const held = new Map<SceneId, number>()
 	const listeners = new Set<(e: EditorEvent) => void>()
@@ -282,6 +326,7 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 		if (cross && (slot.id === cross.anchor.sceneId || slot.id === cross.head.sceneId)) return true
 		const active = doc.activeElement
 		if (active && slot.el.contains(active)) return true
+		if (composing?.sceneId === slot.id) return true
 		return slot.scene?.view.composing === true
 	}
 
@@ -644,6 +689,7 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 
 	function onTransaction(scene: SceneView, tr: Transaction) {
 		if (scene.view.hasFocus()) caretScene = scene.sceneId
+		if (composing?.view === scene.view && tr.docChanged) track(composing, tr)
 		if (cross && tr.docChanged && composing?.sceneId !== scene.sceneId && partFor(scene.sceneId)) {
 			// The offsets no longer hold, unless only marks changed.
 			const slot = slotById.get(scene.sceneId)
@@ -883,7 +929,7 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 			for (const slot of targets) {
 				if (!slot.scene) keepAnchor(scroller, () => mountNow(slot))
 				while (!slot.scene && slot.loading && !slot.removed && !destroyed) {
-					await slot.loading
+					await limited(slot.loading)
 					if (!slot.scene) keepAnchor(scroller, () => mountNow(slot))
 				}
 			}
@@ -1087,7 +1133,7 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 	 * fails is dropped. */
 	function queue(work: () => Promise<void>) {
 		if (inline) {
-			inline.push(work().catch((error: unknown) => console.error(error)))
+			inline.push(work().catch(pieceFailed))
 			return
 		}
 		const at = epoch
@@ -1106,10 +1152,21 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 				await first
 				for (const more of started) await more
 			})
-			.catch((error: unknown) => console.error(error))
+			.catch(pieceFailed)
 			.finally(() => {
 				waiting--
 			})
+	}
+
+	/** A piece of the chain failed. When it waited too long for a scene, the input that waited for
+	 * it is dropped, since it was typed for a place the caret did not reach, and the writer is told. */
+	function pieceFailed(error: unknown) {
+		if (!(error instanceof WaitTimeout)) {
+			console.error(error)
+			return
+		}
+		epoch++
+		showToast(t('editor.wait.timeout'))
 	}
 
 	/** Handles a key press that waited its turn as it would have been handled then, in the scene
@@ -1120,7 +1177,7 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 		const event = new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true })
 		if (!view.someProp('handleKeyDown', (f) => f(view, event))) await defaultKey(view, key)
 		// An undo or redo it asked for is done before the next key.
-		await historyChain
+		await limited(historyChain)
 	}
 
 	/** What the browser does with a key that no handler takes, for a replayed key: it moves the
@@ -1268,7 +1325,15 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 		}
 		let lastDoc = docNow(last.id)
 		if (!lastDoc) {
-			const scene = await scenes.acquire(last.id)
+			const acquiring = scenes.acquire(last.id)
+			const scene = await limited(acquiring).catch((error: unknown) => {
+				// Released once it loads after all.
+				acquiring.then(
+					() => scenes.release(last.id),
+					() => {},
+				)
+				throw error
+			})
 			try {
 				lastDoc = docFromYdoc(scene.ydoc, profile)
 			} finally {
@@ -1289,70 +1354,86 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 	 * is then applied in order. Work calls begin() just before it changes anything; when that has
 	 * not happened within HOLD_LIMIT_MS, the change is given up (begin() returns false from then
 	 * on, so nothing is changed later). When work fails or is given up, the input that waited for
-	 * it is dropped, fail is called and the writer is told why. */
-	function hold(work: (begin: () => boolean) => Promise<void>, fail: (error: unknown) => void) {
-		queue(async () => {
-			busy++
-			scroller.classList.add('fj-editor--busy')
-			let state: 'waiting' | 'changing' | 'given up' = 'waiting'
-			const begin = () => {
-				if (state === 'given up') return false
-				state = 'changing'
-				return true
-			}
-			let timer: ReturnType<typeof setTimeout> | undefined
-			const limit = new Promise<never>((_, reject) => {
-				timer = setTimeout(() => {
-					if (state !== 'waiting') return
-					state = 'given up'
-					reject(new HoldTimeout())
-				}, HOLD_LIMIT_MS)
-			})
-			const running = work(begin)
-			// Given up, its own refusal later is not reported again.
-			running.catch(() => {})
-			try {
-				await Promise.race([running, limit])
-			} catch (error) {
-				epoch++
-				fail(error)
-				showToast(t(messageFor(error)))
-				if (
-					!(
-						error instanceof EditRefused ||
-						error instanceof HoldTimeout ||
-						error instanceof CopyFailed
-					)
-				) {
-					console.error(error)
-				}
-			} finally {
-				clearTimeout(timer)
-				busy--
-				if (!busy) scroller.classList.remove('fj-editor--busy')
-			}
-		})
+	 * it is dropped, fail is called (changed: begin() had been called) and the writer is told why. */
+	function hold(work: Work, fail: (error: unknown, changed: boolean) => void) {
+		queue(() => holdNow(work, fail))
 	}
 
-	/** Watches the end scenes of sel for changes made elsewhere, which leave its offsets stale. */
-	function watchEnds(sel: ProjectSelection) {
-		const ends = new Set([sel.anchor.sceneId, sel.head.sceneId])
+	type Work = (begin: () => boolean) => Promise<void>
+
+	/** hold's work, run now by a piece of the chain. With keepInput, the input that waited is
+	 * applied also when work fails, and the writer is told `message`. */
+	async function holdNow(
+		work: Work,
+		fail: (error: unknown, changed: boolean) => void,
+		options: { keepInput?: boolean; message?: MessageKey } = {},
+	) {
+		busy++
+		scroller.classList.add('fj-editor--busy')
+		let state = 'waiting' as 'waiting' | 'changing' | 'given up'
+		const begin = () => {
+			if (state === 'given up') return false
+			state = 'changing'
+			return true
+		}
+		let timer: ReturnType<typeof setTimeout> | undefined
+		const limit = new Promise<never>((_, reject) => {
+			timer = setTimeout(() => {
+				if (state !== 'waiting') return
+				state = 'given up'
+				reject(new HoldTimeout())
+			}, HOLD_LIMIT_MS)
+		})
+		const running = work(begin)
+		// Given up, its own refusal later is not reported again.
+		running.catch(() => {})
+		try {
+			await Promise.race([running, limit])
+		} catch (error) {
+			if (!options.keepInput) epoch++
+			fail(error, state === 'changing')
+			// After the change was made, `message` (what was not done) does not hold.
+			const own = state === 'changing' ? undefined : options.message
+			showToast(t(own ?? messageFor(error)))
+			if (
+				!(
+					error instanceof EditRefused ||
+					error instanceof HoldTimeout ||
+					error instanceof WaitTimeout ||
+					error instanceof CopyFailed
+				)
+			) {
+				console.error(error)
+			}
+		} finally {
+			clearTimeout(timer)
+			busy--
+			if (!busy) scroller.classList.remove('fj-editor--busy')
+		}
+	}
+
+	/** Watches scenes for changes (a composition, another pane, a restore): text that a change
+	 * waiting for its turn would remove or move without knowing it. */
+	function watchScenes(ids: Iterable<SceneId>) {
+		const watched = new Set(ids)
 		let changed = false
 		const stop = scenes.onChange((sceneId) => {
-			if (ends.has(sceneId)) changed = true
+			if (watched.has(sceneId)) changed = true
 		})
 		return { changed: () => changed, stop }
 	}
 
+	const idsOf = (parts: readonly Part[]) => parts.map((part) => part.sceneId)
+
 	/** Replaces the cross-scene selection sel (typing, deleting, cutting, pasting), after `before`
 	 * (a cut's clipboard write) has succeeded. Nothing is changed when `before` fails, a scene
 	 * cannot be loaded or read, or the selection stops holding before the change is made (a scene
-	 * moved, an end scene changed); the selection then stays, where it still holds. */
+	 * moved, a scene in it changed); the selection then stays, where it still holds. */
 	function editCross(insert: Insert, before?: Promise<unknown>, sel = cross) {
 		if (!sel) return
 		const parts = partsOf(sel, sceneIds(), indexOf)
 		const span = spanOf(sel)
-		const watch = watchEnds(sel)
+		const watch = watchScenes(idsOf(parts))
 		clearCross()
 		hold(
 			async (begin) => {
@@ -1371,9 +1452,10 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 				}
 				if (caret) await placeCaret(caret)
 			},
-			(error) => {
+			(error, changed) => {
 				watch.stop()
-				if (!(error instanceof EditRefused && error.reason === 'stale')) restoreCross(sel, span)
+				if (changed || (error instanceof EditRefused && error.reason === 'stale')) return
+				restoreCross(sel, span)
 			},
 		)
 	}
@@ -1384,7 +1466,7 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 		if (!sel) return
 		const parts = partsOf(sel, sceneIds(), indexOf)
 		const span = spanOf(sel)
-		const watch = watchEnds(sel)
+		const watch = watchScenes(idsOf(parts))
 		hold(
 			async (begin) => {
 				try {
@@ -1474,14 +1556,30 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 				fill(Promise.reject(new NothingSelected()))
 				return
 			}
+			const { from, to } = view.state.selection
+			const copied = view.state.doc
 			fill(Promise.resolve(clipboardOf([pieceOf(view.state.selection.content().content)])))
-			try {
-				await written
-			} catch (error) {
-				copyFailed(error)
+			// A copy changes nothing, so what comes after it need not wait for the clipboard.
+			if (!cut) {
+				written.catch(copyFailed)
 				return
 			}
-			if (cut) view.dispatch(view.state.tr.deleteSelection().scrollIntoView())
+			try {
+				await limited(written)
+			} catch (error) {
+				if (error instanceof NothingSelected) return
+				if (!(error instanceof WaitTimeout)) console.error(error)
+				epoch++
+				showToast(t('editor.cut.failed'))
+				return
+			}
+			// Only what was copied is removed: not when the scene or the selection changed meanwhile.
+			const now = view.state.selection
+			if (view.isDestroyed || view.state.doc !== copied || now.from !== from || now.to !== to) {
+				showToast(t('editor.cut.changed'))
+				return
+			}
+			view.dispatch(view.state.tr.deleteSelection().scrollIntoView())
 		})
 	}
 
@@ -1496,14 +1594,11 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 			if (cross) return editCross({ split: true })
 			return replayKey(pressOf('Enter'))
 		}
-		if (!data) return
-		if (cross && (type === 'insertText' || type === 'insertReplacementText')) {
-			return editCross({ text: data })
-		}
-		// A replacement (autocorrect) names a range that may have moved since: dropped.
+		if (!data || !type.startsWith('insert')) return
+		if (cross) return editCross({ text: data })
+		// A replacement (autocorrect) does not wait (onBeforeInput); other text is typed at the caret.
 		const view = caretSlot()?.scene?.view
-		if (type === 'insertText' && view)
-			view.dispatch(view.state.tr.insertText(data).scrollIntoView())
+		view?.dispatch(view.state.tr.insertText(data).scrollIntoView())
 	}
 
 	/** A paste as the pane applies it: over a cross-scene selection, or, when it waited its turn,
@@ -1516,36 +1611,191 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 		)
 	}
 
-	/** Ends a composition that began over a cross-scene selection: the composed text, which the
-	 * input method put at the head, is taken back out and replaces the selection. */
-	function endComposition(c: NonNullable<typeof composing>) {
-		const view = slotById.get(c.sceneId)?.scene?.view
+	/** Begins a composition over the cross-scene selection in the slot's scene. What it puts in
+	 * the scene stays there until it has ended; then its text replaces the selection, as one undo
+	 * step with it. Until then the writer's other input waits on the chain, and the selection's
+	 * scenes are loaded meanwhile. */
+	function composeOver(sel: ProjectSelection, slot: Slot, view: EditorView) {
+		const parts = partsOf(sel, sceneIds(), indexOf)
+		if (!parts.some((part) => part.sceneId === slot.id)) return
+		const ids = idsOf(parts)
+		const c: Composition = {
+			sel,
+			span: spanOf(sel),
+			parts,
+			sceneId: slot.id,
+			view,
+			start: view.state.doc,
+			mapping: new Mapping(),
+			range: null,
+			foreign: false,
+			others: watchScenes(ids.filter((id) => id !== slot.id)),
+			active: true,
+			timer: undefined,
+			settled: null,
+			watchdog: undefined,
+		}
+		composing = c
+		let quiet = 0
+		c.watchdog = setInterval(() => {
+			// No compositionend came, but the scene's editor lost focus, so the composition cannot
+			// go on. (Not ProseMirror's own composing flag: on Android it turns off after a pause
+			// while the input method still composes.)
+			if (!c.active || (!view.isDestroyed && view.hasFocus())) {
+				quiet = 0
+				return
+			}
+			if (++quiet < 2) return
+			c.active = false
+			settleSoon(c)
+		}, COMPOSE_WATCH_MS)
+		scenes.prefetch(ids)
+		const loads = ids.map((id) => scenes.acquire(id))
+		let close = () => {}
+		// One undo step: what is composed, and the replacement.
+		void undo.group(
+			() =>
+				new Promise<void>((resolve) => {
+					close = resolve
+				}),
+		)
+		queue(async () => {
+			try {
+				await replaceComposed(c, Promise.allSettled(loads))
+			} finally {
+				if (composing === c) composing = null
+				clearTimeout(c.timer)
+				clearInterval(c.watchdog)
+				c.others.stop()
+				close()
+				for (const [i, load] of loads.entries()) {
+					load.then(
+						() => scenes.release(ids[i] as SceneId),
+						() => {},
+					)
+				}
+			}
+		})
+	}
+
+	/** A step in the composing scene: mapped, and what it changed added to the composed range. */
+	function track(c: Composition, tr: Transaction) {
+		if (tr.getMeta(ySyncPluginKey)?.isChangeOrigin === true) c.foreign = true
+		c.mapping.appendMapping(tr.mapping)
+		let range = c.range && {
+			from: tr.mapping.map(c.range.from, -1),
+			to: tr.mapping.map(c.range.to, 1),
+		}
+		for (const [i, map] of tr.mapping.maps.entries()) {
+			const rest = tr.mapping.slice(i + 1)
+			map.forEach((_from, _to, start, end) => {
+				const from = rest.map(start, -1)
+				const to = rest.map(end, 1)
+				range = range
+					? { from: Math.min(range.from, from), to: Math.max(range.to, to) }
+					: { from, to }
+			})
+		}
+		c.range = range
+	}
+
+	/** Looks, a moment after a composition ends, whether the editor has read its text. */
+	function settleSoon(c: Composition) {
+		clearTimeout(c.timer)
+		c.timer = setTimeout(() => {
+			c.timer = undefined
+			if (c.active) return
+			if (!c.view.isDestroyed && c.view.composing) {
+				settleSoon(c)
+				return
+			}
+			const settled = c.settled
+			c.settled = null
+			settled?.()
+		}, COMPOSE_SETTLE_MS)
+	}
+
+	/** Resolves once the composition has ended and its text is read, at once if it has. */
+	const untilSettled = (c: Composition) =>
+		c.active || c.timer !== undefined
+			? new Promise<void>((resolve) => {
+					c.settled = resolve
+				})
+			: Promise.resolve()
+
+	/** The end of a composition over a cross-scene selection: the composed text replaces the
+	 * selection. When the selection no longer holds (a scene in it, or the composing scene, was
+	 * changed from elsewhere; the selection was changed; the composition went outside the
+	 * selection), nothing more is changed: the composed text stays where it was typed, and the
+	 * writer is told. */
+	async function replaceComposed(c: Composition, loads: Promise<unknown>) {
+		await untilSettled(c)
+		const kept = () => {
+			if (cross === c.sel) clearCross()
+			showToast(t('editor.compose.kept'))
+		}
+		try {
+			await limited(loads)
+		} catch {
+			kept()
+			return
+		}
+		// A composition that began while the scenes loaded joined this one.
+		await untilSettled(c)
+		composing = null
+		const { view } = c
 		if (destroyed) return
-		if (!view) {
-			// The scene was unmounted meanwhile, so the composed text is lost. The selection's
-			// offsets no longer hold, so it is not set again.
-			return
-		}
-		// ProseMirror reads the composed text from the page shortly after the composition ends.
-		if (view.composing) {
-			setTimeout(() => endComposition(c), COMPOSE_SETTLE_MS)
-			return
-		}
+		const range = c.range
 		const now = view.state.doc
-		const start = c.before.content.findDiffStart(now.content)
-		if (start === null) {
-			// Nothing was composed (it was cancelled): the selection stays.
-			if (!cross) restoreCross(c.sel, spanOf(c.sel))
+		// Nothing was composed (it was cancelled): the selection stays.
+		if (!range || now.eq(c.start)) return
+		const own = c.parts.find((part) => part.sceneId === c.sceneId)?.part
+		const from = own?.from == null ? 0 : c.mapping.map(posAtOffset(c.start, own.from), -1)
+		const to = own?.to == null ? now.content.size : c.mapping.map(posAtOffset(c.start, own.to), 1)
+		if (
+			!own ||
+			view.isDestroyed ||
+			c.foreign ||
+			c.others.changed() ||
+			cross !== c.sel ||
+			spanOf(c.sel) !== c.span ||
+			range.from < from ||
+			range.to > to ||
+			!now.resolve(range.from).sameParent(now.resolve(range.to))
+		) {
+			kept()
 			return
 		}
-		const ends = c.before.content.findDiffEnd(now.content) ?? { a: start, b: start }
-		const overlap = start - Math.min(ends.a, ends.b)
-		const endBefore = ends.a + Math.max(0, overlap)
-		const endNow = ends.b + Math.max(0, overlap)
-		const text = now.textBetween(start, endNow, '\n')
-		// The scene as it was, so that the selection's offsets hold again.
-		view.dispatch(view.state.tr.replace(start, endNow, c.before.slice(start, endBefore)))
-		editCross(text ? { text } : null, undefined, c.sel)
+		const text = now.textBetween(range.from, range.to)
+		const parts = c.parts.map((part) =>
+			part.sceneId === c.sceneId
+				? {
+						sceneId: part.sceneId,
+						part: {
+							from: own.from === null ? null : offsetAtPos(now, from),
+							to: own.to === null ? null : offsetAtPos(now, to),
+						},
+					}
+				: part,
+		)
+		const watch = watchScenes([c.sceneId])
+		clearCross()
+		await holdNow(
+			async (begin) => {
+				let caret: Position | null
+				try {
+					caret = await replaceParts(editDeps, parts, text ? { text } : null, {
+						valid: () =>
+							!watch.changed() && !c.others.changed() && spanOf(c.sel) === c.span && begin(),
+					})
+				} finally {
+					watch.stop()
+				}
+				if (caret) await placeCaret(caret)
+			},
+			() => watch.stop(),
+			{ keepInput: true, message: 'editor.compose.kept' },
+		)
 	}
 
 	// ---------------------------------------------------------------- listeners
@@ -1646,22 +1896,37 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 		if (type === 'historyUndo' || type === 'historyRedo' || COMPOSITION_INPUT.has(type)) return
 		const wait = deferring()
 		if (!wait && !cross) return
+		// A replacement (autocorrect, a spelling suggestion) names a range of the page as it is
+		// now: it is applied there at once. A change waiting for its turn over that scene is then
+		// refused (watchScenes), so the text is not lost.
+		if (wait && type === 'insertReplacementText') return
 		event.preventDefault()
 		event.stopPropagation()
 		const data = event.data
 		if (wait) queue(() => inputNow(type, data))
 		else void inputNow(type, data)
 	}
-	const onCompositionStart = () => {
-		const slot = caretSlot()
-		if (!cross || composing || !slot?.scene) return
-		composing = { sel: cross, sceneId: slot.id, before: slot.scene.view.state.doc }
+	// A composition over a cross-scene selection (composeOver). One that begins while other
+	// keyboard work waits goes to the page: a change waiting over its scene is then refused.
+	const onCompositionStart = (event: CompositionEvent) => {
+		const c = composing
+		if (c) {
+			// Before the last one's text replaced the selection: it joins.
+			c.active = true
+			clearTimeout(c.timer)
+			c.timer = undefined
+			return
+		}
+		if (!cross || deferring()) return
+		const slot = slotAt(event.target as Element) ?? caretSlot()
+		const view = slot?.scene?.view
+		if (slot && view) composeOver(cross, slot, view)
 	}
 	const onCompositionEnd = () => {
 		const c = composing
-		if (!c) return
-		composing = null
-		setTimeout(() => endComposition(c), COMPOSE_SETTLE_MS)
+		if (!c?.active) return
+		c.active = false
+		settleSoon(c)
 	}
 	const onDrop = (event: DragEvent) => {
 		if (!deferring()) return
