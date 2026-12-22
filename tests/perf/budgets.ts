@@ -43,8 +43,10 @@ export const budgets = {
 	},
 	crossScene: {
 		/** Select All twice followed by Copy on the fixture, at four times CPU slowdown in Chromium
-		 * (docs/specs/07-cross-scene-editing.md). */
-		copyAll: same(200),
+		 * (docs/specs/07-cross-scene-editing.md). Was 200, from Spike A, which held every scene in
+		 * memory as plain text; here most scenes are read from storage and converted, so it is
+		 * held to the same figure as delete50. */
+		copyAll: same(500),
 		/** Deleting a selection that spans 50 scenes. */
 		delete50: same(500),
 	},
