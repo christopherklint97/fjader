@@ -67,6 +67,6 @@ describe('MemoryStorageClient', () => {
 
 	test('stub handlers reject with not-implemented', async () => {
 		const { client } = await setup()
-		await expect(client.exportBackup()).rejects.toMatchObject({ code: 'not-implemented' })
+		await expect(client.wordsToday()).rejects.toMatchObject({ code: 'not-implemented' })
 	})
 })

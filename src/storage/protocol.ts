@@ -89,6 +89,11 @@ export interface StorageClient {
 		sqliteVersion: string
 	}>
 	check(): Promise<{ ok: boolean; detail: string }>
+	// The project's database file as SQLite would read it (the main file with the committed part
+	// of its write-ahead log), without opening or migrating it, for the screens of a project that
+	// does not open (section 12). Works with no project open (the client starts a worker of its
+	// own for the read) or with this project open; buffer is transferred.
+	projectFile(projectId: ProjectId): Promise<Uint8Array>
 }
 
 export interface StoredDoc {

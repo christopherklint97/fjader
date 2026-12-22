@@ -184,10 +184,6 @@ describe('open', () => {
 			['putBookmark', [{}]],
 			['deleteBookmark', ['b']],
 			['wordsToday', []],
-			['exportBackup', []],
-			['markBackedUp', [1, 0]],
-			['stats', []],
-			['check', []],
 		]
 		for (const [method, args] of stubs) {
 			const error = await rejection(t.call(method, ...args))

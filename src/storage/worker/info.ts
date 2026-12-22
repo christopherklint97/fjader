@@ -22,6 +22,11 @@ export async function readInfo(env: WorkerEnv, projectId: ProjectId): Promise<Pr
 	}
 }
 
+function lastBackup(value: unknown): number | null {
+	const n = Number(value)
+	return value === null || value === undefined || !Number.isFinite(n) ? null : n
+}
+
 export async function projectInfo(
 	db: Db,
 	projectId: ProjectId,
@@ -34,6 +39,9 @@ export async function projectInfo(
 		bytes: await databaseBytes(db),
 		updatedAt,
 		schemaVersion: await schemaVersion(db),
+		lastBackupAt: lastBackup(
+			await scalar(db, "SELECT value FROM meta WHERE key = 'last_backup_at'"),
+		),
 	}
 }
 

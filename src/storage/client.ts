@@ -490,6 +490,34 @@ class Client implements StorageClient {
 	check() {
 		return this.request<Awaited<ReturnType<StorageClient['check']>>>('check')
 	}
+
+	/** With this project open, through its worker; with none open, through a worker started for
+	 * the read alone, which takes the project's locks like an open would and ends afterwards. */
+	async projectFile(projectId: ProjectId): Promise<Uint8Array> {
+		if (this.projectId === projectId) return this.request<Uint8Array>('projectFile', [projectId])
+		if (this.opening || this.worker || this.projectId !== null) {
+			throw storageError('invalid', 'another project is open; close it first')
+		}
+		if (!this.available()) throw storageError('unavailable', 'this browser offers no OPFS')
+		this.opening = true
+		try {
+			await this.takeClientLock(projectId)
+			let worker: WorkerLike
+			try {
+				worker = this.spawn()
+			} catch (error) {
+				throw storageError('unavailable', `the storage worker failed to start: ${String(error)}`)
+			}
+			try {
+				return await this.post<Uint8Array>(worker, 'projectFile', [projectId])
+			} finally {
+				if (this.worker === worker) this.dispose(storageError('io', 'the read is over'))
+			}
+		} finally {
+			this.letGoOfClientLock()
+			this.opening = false
+		}
+	}
 }
 
 export function createStorageClient(options: ClientOptions = {}): StorageClient {

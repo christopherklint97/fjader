@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { ProjectId } from '../../../model/types'
-import { openBunDatabase } from '../bun-db'
+import { openBunDatabase, openBunInMemory } from '../bun-db'
 import type { Db } from '../db'
 import type { WorkerEnv } from '../env'
 
@@ -83,6 +83,18 @@ export function nodeEnv(root: string, locks = new LockTable()): NodeEnv {
 		async readFile(projectId, name) {
 			const file = path.join(dir(projectId), name)
 			return existsSync(file) ? new Uint8Array(readFileSync(file)) : null
+		},
+		async readDatabaseFiles(projectId) {
+			const file = dbFile(projectId)
+			if (!existsSync(file)) return null
+			const wal = `${file}-wal`
+			return {
+				main: new Uint8Array(readFileSync(file)),
+				wal: existsSync(wal) ? new Uint8Array(readFileSync(wal)) : null,
+			}
+		},
+		async openInMemory(bytes) {
+			return openBunInMemory(bytes)
 		},
 		now() {
 			return env.clock.now ?? Date.now()
