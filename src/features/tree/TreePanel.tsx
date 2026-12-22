@@ -462,6 +462,32 @@ export function TreePanel() {
 	const moveRef = useRef(move)
 	moveRef.current = move
 	const hasRows = rows.length > 0
+
+	// The sheet gets its size only once it is shown, after the panel has mounted: the row of the
+	// caret's scene is brought into view then, and what a long tree draws follows the list.
+	const measureRef = useRef(measure)
+	measureRef.current = measure
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reads the latest state through refs.
+	useEffect(() => {
+		const list = listRef.current
+		if (!list || typeof ResizeObserver === 'undefined') return
+		let shown = false
+		const observer = new ResizeObserver(() => {
+			if (!list.clientHeight) {
+				shown = false
+				return
+			}
+			if (!shown) {
+				shown = true
+				const id = navigator.current()?.sceneId
+				const el = id ? rowElement(id) : null
+				if (el) ensureVisible(el)
+			}
+			measureRef.current()
+		})
+		observer.observe(list)
+		return () => observer.disconnect()
+	}, [hasRows])
 	// biome-ignore lint/correctness/useExhaustiveDependencies: hooks read the latest state through refs.
 	useEffect(() => {
 		const list = listRef.current
