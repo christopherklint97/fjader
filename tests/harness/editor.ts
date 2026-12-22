@@ -10,12 +10,23 @@ import { plainText } from '../../src/model/text'
 import { openProject } from '../../src/project'
 import type { Project } from '../../src/project/types'
 import { createStorageClient } from '../../src/storage/client'
+import {
+	countCorrections,
+	LatencyMeter,
+	type ScrollResult,
+	scrollScripted,
+	velocityOf,
+	watchScroll,
+} from './editor-perf'
 
 const host = document.getElementById('host') as HTMLElement
 
 let project: Project | null = null
 let pane: EditorPane | null = null
 const events: EditorEvent[] = []
+let corrections: ReturnType<typeof countCorrections> | null = null
+let meter: LatencyMeter | null = null
+let watch: { stop(): ScrollResult } | null = null
 
 const need = <T>(value: T | null, what: string): T => {
 	if (value === null) throw new Error(`no ${what}: call editor.open() first`)
@@ -85,6 +96,7 @@ const editor = {
 			navigator: project.navigator,
 		})
 		pane.subscribe((e) => events.push(e))
+		corrections = countCorrections(scroller())
 	},
 
 	/** Destroys the pane and closes the project, saving everything. */
@@ -241,6 +253,54 @@ const editor = {
 		}
 		const focused = document.activeElement?.classList.contains('ProseMirror') === true
 		return { sceneId: slot?.dataset.sceneId ?? null, inView, focused }
+	},
+
+	/** Budget measurements (tests/perf/editor.perf.ts). */
+	perf: {
+		/** jumpTo with focus, timed to its promise: the frame with the caret has been produced. */
+		async jump(sceneId: string, offset = 0): Promise<number> {
+			const start = performance.now()
+			await need(pane, 'pane').jumpTo({ sceneId, offset }, { focus: true })
+			return performance.now() - start
+		},
+		/** The scene whose word count is closest to `words`. */
+		sceneNear(words: number): { sceneId: string; chars: number } {
+			const store = need(project, 'project').store
+			let best = { sceneId: '', chars: 0, distance: Number.POSITIVE_INFINITY }
+			for (const id of store.manuscript()) {
+				const stats = store.stats(id)
+				const distance = Math.abs(stats.words - words)
+				if (distance < best.distance) best = { sceneId: id, chars: stats.chars, distance }
+			}
+			return { sceneId: best.sceneId, chars: best.chars }
+		},
+		latencyStart() {
+			meter = new LatencyMeter(document)
+		},
+		latencyStop(): number[] {
+			const samples = meter?.stop() ?? []
+			meter = null
+			return samples
+		},
+		scroll(kind: 'slow' | 'fling', seconds?: number): Promise<ScrollResult> {
+			const s = scroller()
+			const velocity = velocityOf(kind, seconds)
+			const drive = corrections?.drive ?? (<T>(fn: () => T) => fn())
+			return scrollScripted(s, velocity, (top) =>
+				drive(() => {
+					s.scrollTop = top
+				}),
+			)
+		},
+		watchStart() {
+			const counter = corrections
+			watch = watchScroll(scroller(), () => counter?.total() ?? 0)
+		},
+		watchStop(): ScrollResult | null {
+			const result = watch?.stop() ?? null
+			watch = null
+			return result
+		},
 	},
 
 	slotOf: (sceneId: string) => host.querySelector<HTMLElement>(`.slot[data-scene-id="${sceneId}"]`),
