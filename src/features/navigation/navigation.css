@@ -3,10 +3,17 @@
 	flex: none;
 }
 
-/* Four buttons share a phone's top bar with the title: smaller targets, no gaps. */
+.fj-nav {
+	display: flex;
+	flex: none;
+	align-items: center;
+}
+
+/* Four buttons share a phone's top bar with the title and the project menu: 32 px wide (the
+ * height stays 44 px) and no gaps between them. */
 @media (max-width: 719.98px) {
 	.fj-nav__button {
-		min-width: 2.25rem;
+		min-width: 2rem;
 		padding-inline: 0;
 	}
 }

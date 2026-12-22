@@ -25,6 +25,13 @@ async function openFixture(page: Page) {
 	await caretReady(page)
 }
 
+/** Clicks into a scene and waits for the editor to report the caret (it does so after a short
+ * delay), which is what the history, the recent scenes and bookmarks start from. */
+async function placeCaret(page: Page, editor: Locator) {
+	await editor.click()
+	await page.waitForTimeout(600)
+}
+
 /** Opens quick open from the keyboard, types a title and chooses the top result with Enter. */
 async function quickOpenTo(page: Page, title: string) {
 	await page.keyboard.press('ControlOrMeta+k')
@@ -47,6 +54,7 @@ test.describe('on a desktop', () => {
 		await openFixture(page)
 		const first = sceneEditor(page, 'scene-1-1')
 		await expect(first).toBeFocused()
+		await placeCaret(page, first)
 		await expect(page.getByRole('button', { name: 'Go back' })).toBeDisabled()
 
 		// 3, 9: with an empty field the recent scenes are listed; no axe violations.
@@ -58,9 +66,10 @@ test.describe('on a desktop', () => {
 
 		// 4, 5: a bookmark at the caret, kept across a reload.
 		await page.keyboard.press('ControlOrMeta+d')
-		await expect(page.getByText('Bookmark added')).toBeVisible()
+		await expect(page.locator('.fj-toasts')).toContainText('Bookmark added')
 		await page.reload()
 		await caretReady(page)
+		await placeCaret(page, first)
 
 		// 2: the exact title lists the scene first; Enter puts the caret at its start.
 		await quickOpenTo(page, 'Scene 3.2')
@@ -84,7 +93,7 @@ test.describe('on a desktop', () => {
 
 		// 5: the shortcut a second time in the paragraph removes the bookmark.
 		await page.keyboard.press('ControlOrMeta+d')
-		await expect(page.getByText('Bookmark removed')).toBeVisible()
+		await expect(page.locator('.fj-toasts')).toContainText('Bookmark removed')
 		await page.getByRole('button', { name: 'Bookmarks' }).click()
 		await expect(menu).toContainText('No bookmarks yet.')
 	})

@@ -255,6 +255,7 @@ export const en = {
 	'quickOpen.noRecent': 'No scenes visited yet. Type to search.',
 	'quickOpen.count': '{n} results',
 	'quickOpen.countOne': '1 result',
+	'nav.group': 'Navigation',
 	'nav.back': 'Go back',
 	'nav.forward': 'Go forward',
 	'bookmarks.menu': 'Bookmarks',
