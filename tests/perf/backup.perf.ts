@@ -79,7 +79,7 @@ test('export and restore the fixture as a backup', async ({ page }) => {
 	})
 	await watch(page, 'click')
 	const downloading = page.waitForEvent('download', { timeout: 120_000 })
-	await page.getByRole('button', { name: 'Export backup' }).click()
+	await page.locator('.fj-menu__item', { hasText: 'Export backup' }).click()
 	const download = await downloading
 	const exported = await timing(page)
 	report('backup-export', exported.elapsed, budgets.backup.export.phone)

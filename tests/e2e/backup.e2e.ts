@@ -147,7 +147,7 @@ test.describe('backup round trip', () => {
 			const exported = await bytes((q) => original.sql(q))
 			await original.client.close()
 			await h.deleteProject(id)
-			const gone = (await h.listProjects()).some((p) => p.id === id)
+			const gone = !(await h.listProjects()).some((p) => p.id === id)
 
 			const restoredId = h.newProjectId()
 			const restored = h.harnessClient()
@@ -203,6 +203,7 @@ test.describe('backup round trip', () => {
 			await restored.open({ projectId: h.newProjectId(), importFrom: backup.bytes })
 			const [doc] = await restored.openDocs([s.sceneId])
 			const text = doc ? h.storedText(doc) : null
+			const lastSeq = doc?.lastSeq ?? -1
 			await restored.close()
 			// The file holds the changes up to some point at or after the export was chosen.
 			let found = -1
@@ -212,9 +213,17 @@ test.describe('backup round trip', () => {
 					break
 				}
 			}
-			return { before, typed, found }
+			return {
+				before,
+				typed,
+				found,
+				lastSeq,
+				length: text?.length ?? -1,
+				expectedLength: h.expectedText(s.sceneId, 7, lastSeq).length,
+			}
 		})
 		expect(result.typed).toBeGreaterThan(result.before)
+		expect(result, JSON.stringify(result)).toMatchObject({ found: result.lastSeq })
 		expect(result.found).toBeGreaterThanOrEqual(result.before)
 	})
 })
@@ -288,7 +297,7 @@ test.describe('the app', () => {
 
 		const downloading = page.waitForEvent('download', { timeout: 120_000 })
 		await page.getByRole('button', { name: 'Project menu' }).click()
-		await page.getByRole('button', { name: 'Export backup' }).click()
+		await page.locator('.fj-menu__item', { hasText: 'Export backup' }).click()
 		const download = await downloading
 		const today = new Date()
 		const pad = (n: number) => String(n).padStart(2, '0')
