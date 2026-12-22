@@ -1,7 +1,8 @@
 // One screen per StorageError code, with a plain explanation and the actions that make sense
 // (architecture.md section 12). The library shows it under its own heading; the project screen
 // shows it in place of the project.
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
+import { downloadProjectFile } from '../features/backup/project-file'
 import { type MessageKey, t } from '../i18n'
 import { reloadApp } from '../platform/lifecycle'
 import type { StorageErrorCode } from '../storage/protocol'
@@ -25,7 +26,12 @@ export interface StorageErrorScreenProps {
 	back?: boolean
 	/** Shows "Try again" for failures that may pass. */
 	onRetry?: () => void
+	/** The project that failed to open: offers its raw file for the codes that keep it. */
+	projectId?: string
 }
+
+/** The codes whose screen offers the project's file as it is (architecture.md section 12). */
+const DOWNLOADABLE: readonly StorageErrorCode[] = ['corrupt', 'migration-failed', 'newer-schema']
 
 export function StorageErrorScreen({
 	code,
@@ -33,7 +39,10 @@ export function StorageErrorScreen({
 	level = 2,
 	back = false,
 	onRetry,
+	projectId,
 }: StorageErrorScreenProps) {
+	const [downloadProblem, setDownloadProblem] = useState<string | null>(null)
+	const [downloading, setDownloading] = useState(false)
 	const [title, body] = (code && TEXT[code]) ?? (['storage.io.title', 'storage.io.body'] as const)
 	const Heading = level === 2 ? 'h2' : 'h3'
 	const actions: ReactNode[] = []
@@ -41,6 +50,32 @@ export function StorageErrorScreen({
 		actions.push(
 			<button key="reload" type="button" className="fj-button" onClick={() => void reloadApp()}>
 				{t('app.error.reload')}
+			</button>,
+		)
+	}
+	if (projectId && code && DOWNLOADABLE.includes(code)) {
+		actions.push(
+			<button
+				key="download"
+				type="button"
+				className="fj-button fj-button--primary"
+				disabled={downloading}
+				onClick={() => {
+					setDownloading(true)
+					setDownloadProblem(null)
+					downloadProjectFile(projectId)
+						.catch((error: unknown) => {
+							if (error instanceof DOMException && error.name === 'AbortError') return
+							setDownloadProblem(
+								t('storage.downloadFailed', {
+									message: error instanceof Error ? error.message : String(error),
+								}),
+							)
+						})
+						.finally(() => setDownloading(false))
+				}}
+			>
+				{t('storage.download')}
 			</button>,
 		)
 	}
@@ -67,6 +102,7 @@ export function StorageErrorScreen({
 			<Heading className="fj-problem__title">{t(title)}</Heading>
 			<p className="fj-problem__body">{t(body, { message })}</p>
 			{actions.length > 0 ? <div className="fj-actions">{actions}</div> : null}
+			{downloadProblem ? <p className="fj-problem__body">{downloadProblem}</p> : null}
 		</section>
 	)
 }
