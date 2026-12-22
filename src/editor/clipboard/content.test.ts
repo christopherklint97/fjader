@@ -1,6 +1,7 @@
 // Reading the clipboard for a paste over a cross-scene selection.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { clipboardOf, partOf, pieceOf } from '../../model/clipboard'
+import { DOMParser as PMDOMParser } from 'prosemirror-model'
+import { clipboardOf, htmlOf, partOf, pieceOf } from '../../model/clipboard'
 import { prose } from '../../model/prose'
 import { GEN_1 } from '../../model/test-docs'
 import { installTestDom, removeTestDom } from '../test-dom'
@@ -12,6 +13,41 @@ afterAll(() => removeTestDom())
 const schema = prose.schema
 const data = (types: Record<string, string>) => ({ getData: (type: string) => types[type] ?? '' })
 const ai = () => schema.mark('provenance', { origin: 'ai', gen: GEN_1 })
+
+describe('htmlOf read back', () => {
+	const doc = schema.node('doc', null, [
+		schema.node('paragraph', null, [schema.text('One '), schema.text('two', [schema.mark('em')])]),
+		schema.node('scene_break'),
+		schema.node('blockquote', null, [
+			schema.node('paragraph', null, schema.text('Quoted')),
+			schema.node('paragraph', null, schema.text('Again')),
+		]),
+		schema.node('paragraph', null, [
+			schema.text('Made by ', [ai()]),
+			schema.text('<you> & "me"', [ai(), schema.mark('strong')]),
+		]),
+	])
+	const parse = (html: string) => {
+		const host = document.createElement('div')
+		host.innerHTML = html
+		return PMDOMParser.fromSchema(schema).parse(host.firstElementChild as HTMLElement)
+	}
+
+	test('gives the same document, provenance included', () => {
+		expect(parse(htmlOf([partOf(doc, { from: null, to: null })])).eq(doc)).toBe(true)
+	})
+
+	test('without the marker element, provenance is not read back', () => {
+		const html = htmlOf([partOf(doc, { from: 22, to: null })])
+		const back = parse(html.replace(' data-fjader="1"', ''))
+		let marked = false
+		back.descendants((node) => {
+			if (node.marks.some((m) => m.type.name === 'provenance')) marked = true
+		})
+		expect(marked).toBe(false)
+		expect(back.textContent).toBe('Made by <you> & "me"')
+	})
+})
 
 describe('sliceFromClipboard', () => {
 	test('the app’s HTML keeps provenance and the blocks', () => {

@@ -1,12 +1,10 @@
 // Clipboard data from documents (docs/specs/07-cross-scene-editing.md, "Clipboard formats").
-import { afterAll, describe, expect, test } from 'bun:test'
-import { DOMParser as PMDOMParser, type Node as PMNode } from 'prosemirror-model'
-import { removeTestDom } from '../editor/test-dom'
+// Reading the HTML back is tested with a DOM in editor/clipboard/content.test.ts.
+import { describe, expect, test } from 'bun:test'
+import type { Node as PMNode } from 'prosemirror-model'
 import { htmlOf, partOf, plainOf } from './clipboard'
 import { prose } from './prose'
 import { GEN_1 } from './test-docs'
-
-afterAll(() => removeTestDom())
 
 const schema = prose.schema
 const p = (...content: PMNode[]) => schema.node('paragraph', null, content)
@@ -36,28 +34,12 @@ describe('plainOf', () => {
 })
 
 describe('htmlOf', () => {
-	test('writes the schema’s DOM inside the marker element, escaped, and reads back with provenance', () => {
+	test('writes the schema’s DOM inside the marker element, escaped', () => {
 		const html = htmlOf([partOf(doc, { from: null, to: null })])
 		expect(html.startsWith('<div data-fjader="1"><p dir="auto">One <em>two</em></p><hr>')).toBe(
 			true,
 		)
 		expect(html).toContain('&lt;you&gt; &amp; &quot;me&quot;')
-		const host = document.createElement('div')
-		host.innerHTML = html
-		const back = PMDOMParser.fromSchema(schema).parse(host.firstElementChild as HTMLElement)
-		expect(back.eq(doc)).toBe(true)
-	})
-
-	test('without the marker element, provenance is not read back', () => {
-		const html = htmlOf([partOf(doc, { from: 22, to: null })])
-		const host = document.createElement('div')
-		host.innerHTML = html.replace(' data-fjader="1"', '')
-		const back = PMDOMParser.fromSchema(schema).parse(host.firstElementChild as HTMLElement)
-		let marked = false
-		back.descendants((node) => {
-			if (node.marks.some((m) => m.type.name === 'provenance')) marked = true
-		})
-		expect(marked).toBe(false)
-		expect(back.textContent).toBe('Made by <you> & "me"')
+		expect(html.endsWith('</div>')).toBe(true)
 	})
 })
