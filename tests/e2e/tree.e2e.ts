@@ -200,9 +200,13 @@ test.describe('wide screen', () => {
 		await expect(editor).toBeFocused()
 		await page.keyboard.type('Before after')
 		// 8: the count in the row follows within a second.
-		await expect(item(page, 'Untitled scene').locator('.fj-tree__words')).toHaveAttribute('data-words', '2', {
-			timeout: 1000,
-		})
+		await expect(item(page, 'Untitled scene').locator('.fj-tree__words')).toHaveAttribute(
+			'data-words',
+			'2',
+			{
+				timeout: 1000,
+			},
+		)
 		await expect(page.locator('.fj-tree__total')).toContainText('2 words')
 		for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowLeft')
 		// The editor reports the caret's place to the navigator after a short debounce.
