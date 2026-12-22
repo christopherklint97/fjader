@@ -162,7 +162,10 @@ test('typing, jumps and scrolling on the fixture', async ({ page }) => {
 		})
 		await page.waitForTimeout(500)
 		const before = await page.evaluate(() => window.editor.targetsText())
-		expect(before).toContain('today')
+		// Both targets are mounted: the manuscript and daily bars. The phone viewport hides the
+		// "today" text by design, so the bars are what proves the daily target is live here.
+		expect(before).not.toBeNull()
+		await expect(page.locator('#targets [role="progressbar"]')).toHaveCount(2)
 		await page.evaluate(() => window.editor.perf.latencyStart())
 		await page.keyboard.type(TEXT, { delay: KEY_DELAY_MS })
 		await page.waitForTimeout(800)
