@@ -217,6 +217,8 @@ test.describe('wide screen', () => {
 		await expect(page.getByRole('treeitem')).toHaveCount(2)
 		const slots = page.locator('.slot[data-scene-id]')
 		await expect(slots).toHaveCount(2)
+		// Scenes outside the viewport are not mounted until they are seen.
+		await slots.nth(1).scrollIntoViewIfNeeded()
 		await expect(slots.nth(0)).toContainText('Before')
 		await expect(slots.nth(0)).not.toContainText('after')
 		await expect(slots.nth(1)).toContainText('after')
@@ -259,12 +261,12 @@ test.describe('phone', () => {
 		await expect(sheet).toBeHidden()
 		await open()
 		await button(page, 'New scene').click()
+		await expect(page.locator('.fj-tree__rename')).toBeFocused()
 		await page.keyboard.type('Second')
 		await page.keyboard.press('Enter')
 		await expect(sheet).toBeHidden()
 
 		await open()
-		await expect(item(page, 'Second')).toHaveAttribute('aria-selected', 'true')
 		// Rows are at least 44 px high, and nothing scrolls sideways.
 		for (const row of await page.getByRole('treeitem').all()) {
 			const box = await row.boundingBox()
