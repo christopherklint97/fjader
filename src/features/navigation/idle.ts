@@ -6,9 +6,10 @@ const SETTLE_MS = 2000
 export function whenIdle(job: () => void): () => void {
 	const w: Window & Partial<Pick<Window, 'requestIdleCallback' | 'cancelIdleCallback'>> = window
 	const { requestIdleCallback, cancelIdleCallback } = w
+	const hasIdle = requestIdleCallback !== undefined && cancelIdleCallback !== undefined
 	let idle: number | undefined
 	const timer = window.setTimeout(() => {
-		if (requestIdleCallback && cancelIdleCallback) {
+		if (hasIdle) {
 			idle = requestIdleCallback.call(window, job, { timeout: 3000 })
 		} else job()
 	}, SETTLE_MS)
