@@ -16,6 +16,7 @@ const PROJECT = 'perf-chromium'
 const BUDGET: Record<keyof typeof compared, number> = {
 	'open-project-to-stores': budgets.openProject.toStores.phone,
 	'tree-open': budgets.tree.open.phone,
+	'export-longest-task': budgets.exportLongestTask.phone,
 }
 
 const baseDir = process.argv[2]
