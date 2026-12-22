@@ -130,6 +130,34 @@ async function dbFiles(projectId: string, hash = false): Promise<DbFile[]> {
 	return found.sort((a, b) => a.path.localeCompare(b.path))
 }
 
+/** SHA-256 of a database file of the storage layer as SQLite sees it: the pool file holding it,
+ * less the layer's 4096-byte header. Null when there is no such file. Readable only while no
+ * worker holds the files open. */
+async function poolFileHash(projectId: string, name: string): Promise<string | null> {
+	const db = await (await projectDir(projectId))?.getDirectoryHandle('db').catch(() => null)
+	if (!db) return null
+	async function find(dir: FileSystemDirectoryHandle): Promise<File | null> {
+		for await (const [, handle] of entries(dir)) {
+			if (handle.kind === 'directory') {
+				const found = await find(handle as FileSystemDirectoryHandle)
+				if (found) return found
+				continue
+			}
+			const file = await (handle as FileSystemFileHandle).getFile()
+			const head = new Uint8Array(await file.slice(0, 512).arrayBuffer())
+			const end = head.indexOf(0)
+			if (new TextDecoder().decode(head.subarray(0, end < 0 ? head.length : end)) === name) {
+				return file
+			}
+		}
+		return null
+	}
+	const file = await find(db)
+	if (!file) return null
+	const digest = await crypto.subtle.digest('SHA-256', await file.slice(4096).arrayBuffer())
+	return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
 async function readProjectFile(projectId: string, name: string): Promise<string | null> {
 	const project = await projectDir(projectId)
 	if (!project) return null
@@ -159,6 +187,15 @@ function loadDoc(doc: StoredDoc): number {
 	docFromYdoc(ydoc, prose)
 	ydoc.destroy()
 	return performance.now() - start
+}
+
+/** A scene's document as the editor sees it, text and marks, as JSON (the backup round trip
+ * compares these). */
+function docJson(doc: StoredDoc): string {
+	const ydoc = ydocFromStored(doc.state, doc.updates)
+	const json = JSON.stringify(docFromYdoc(ydoc, prose).toJSON())
+	ydoc.destroy()
+	return json
 }
 
 /** The text of the first `count` changes of a Typist with this seed, typed from an empty scene. */
@@ -257,10 +294,12 @@ const harness = {
 	expectedText,
 	plainText,
 	dbFiles,
+	poolFileHash,
 	readProjectFile,
 	clearAll,
 	fixture,
 	loadDoc,
+	docJson,
 	manuscriptParagraphs,
 	ready: true,
 }
