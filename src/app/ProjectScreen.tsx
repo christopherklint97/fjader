@@ -46,27 +46,23 @@ export function ProjectScreen({ projectId }: { projectId: string }) {
 			clearLastProject(projectId)
 			closeProject(project)
 		}
-		// A project whose close could not save everything is still open: show it again.
-		const kept = takeKept(projectId)
-		if (kept) {
-			setLastProject(projectId)
-			setState({ kind: 'open', project: kept })
-			return () => leave(kept)
-		}
 		const controller = new AbortController()
 		let project: Project | null = null
 		setState({ kind: 'opening' })
 		const settled = projectsClosed()
-			.then(() =>
-				openProject(projectId, newProjectFor(projectId), {
-					signal: controller.signal,
-					onLockWaiting: () => setState({ kind: 'waiting' }),
-				}),
+			.then(
+				() =>
+					// A project whose close could not save everything is still open: show it again.
+					takeKept(projectId) ??
+					openProject(projectId, newProjectFor(projectId), {
+						signal: controller.signal,
+						onLockWaiting: () => setState({ kind: 'waiting' }),
+					}),
 			)
 			.then(
 				(opened) => {
-					// Abandoned just as it opened: settled (tracked below) waits for the close.
-					if (controller.signal.aborted) return opened.close()
+					// Abandoned just as it opened: closing it is tracked, so the next open waits.
+					if (controller.signal.aborted) return closeProject(opened)
 					project = opened
 					projectCreated(projectId)
 					setLastProject(projectId)

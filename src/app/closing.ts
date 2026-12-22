@@ -22,14 +22,15 @@ export function trackClose(promise: Promise<unknown>): void {
 	void promise.finally(() => closing.delete(promise)).catch(() => {})
 }
 
-/** Closes a project the writer has left. If it cannot save everything, it stays open (kept). */
-export function closeProject(project: Project): void {
-	trackClose(
-		project.close().catch(() => {
-			kept.set(project.store.meta().projectId, project)
-			keptChanged()
-		}),
-	)
+/** Closes a project the writer has left. If it cannot save everything, it stays open (kept).
+ * Resolves when it is closed or kept. */
+export function closeProject(project: Project): Promise<void> {
+	const done = project.close().catch(() => {
+		kept.set(project.store.meta().projectId, project)
+		keptChanged()
+	})
+	trackClose(done)
+	return done
 }
 
 /** Resolves once every project this page was closing is closed, kept, or failed to close. */
