@@ -183,6 +183,28 @@ const editor = {
 		return first?.dataset.first === 'true'
 	},
 
+	/** The first block in the viewport and the marked one, for failure messages. */
+	describeFirstBlock(): string {
+		const top = scroller().getBoundingClientRect().top
+		const describe = (el: Element | null | undefined) => {
+			if (!el) return null
+			const r = el.getBoundingClientRect()
+			return {
+				tag: el.tagName,
+				scene: el.closest<HTMLElement>('.slot')?.dataset.sceneId ?? null,
+				top: Math.round(r.top - top),
+				height: Math.round(r.height),
+				text: (el.textContent ?? '').slice(0, 30),
+			}
+		}
+		return JSON.stringify({
+			scrollTop: scroller().scrollTop,
+			width: scroller().clientWidth,
+			first: describe(blocks().find((b) => b.getBoundingClientRect().bottom > top + 0.5)),
+			marked: describe(host.querySelector('[data-first]')),
+		})
+	},
+
 	/** The marked block's distance from the viewport's top, in px. */
 	markedTop(): number | null {
 		const marked = host.querySelector('[data-first]')
