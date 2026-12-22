@@ -37,7 +37,11 @@ export const CARET_READY_MARK = 'fjader:caret-ready'
 const REPORT_MS = 250
 /** Where a revealed caret is put, as a fraction of the viewport height from its top. */
 const REVEAL_AT = 0.35
+/** After a failed load, how long a slot waits before it is loaded again. */
 const RETRY_MS = 2000
+/** The same for a scene storage has not stored yet: a scene just created (a split, a new scene)
+ * appears in the manuscript before its creation reaches storage. */
+const CREATED_RETRY_MS = 100
 
 interface Slot {
 	id: SceneId
@@ -48,7 +52,8 @@ interface Slot {
 	/** A document acquired and not yet mounted. */
 	pending: SceneDoc | null
 	loading: Promise<void> | null
-	failedAt: number
+	/** Not loaded again before this time (after a failed load). */
+	retryAt: number
 	unreadable: boolean
 	removed: boolean
 }
@@ -199,7 +204,7 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 	}
 
 	function requestLoad(slot: Slot) {
-		if (slot.loading || Date.now() - slot.failedAt < RETRY_MS) return
+		if (slot.loading || Date.now() < slot.retryAt) return
 		const loading = scenes.acquire(slot.id).then(
 			(sceneDoc) => {
 				slot.loading = null
@@ -216,12 +221,32 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 				}
 				update()
 			},
-			() => {
+			(error: unknown) => {
 				slot.loading = null
-				slot.failedAt = Date.now()
+				const created = (error as { code?: unknown } | null)?.code === 'not-found'
+				const wait = created ? CREATED_RETRY_MS : RETRY_MS
+				slot.retryAt = Date.now() + wait
+				// Loaded again then if it is still wanted, without waiting for a scroll.
+				scheduleRetry(wait)
 			},
 		)
 		slot.loading = loading
+	}
+
+	let retryTimer: ReturnType<typeof setTimeout> | null = null
+	let retryDue = 0
+	function scheduleRetry(wait: number) {
+		if (destroyed) return
+		const due = Date.now() + wait
+		if (retryTimer !== null) {
+			if (retryDue <= due) return
+			clearTimeout(retryTimer)
+		}
+		retryDue = due
+		retryTimer = setTimeout(() => {
+			retryTimer = null
+			update()
+		}, wait)
 	}
 
 	/** Mounts the visible scenes now, unmounts those outside the window, prefetches, and leaves
@@ -242,7 +267,7 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 			const entering: Slot[] = []
 			for (let i = visible.first; i <= visible.last; i++) {
 				const slot = slots[i] as Slot
-				const waiting = slot.loading || Date.now() - slot.failedAt < RETRY_MS
+				const waiting = slot.loading || Date.now() < slot.retryAt
 				if (!slot.scene && !slot.unreadable && !waiting) entering.push(slot)
 			}
 			if (!entering.length && !leaving.length) break
@@ -321,7 +346,7 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 			scene: null,
 			pending: null,
 			loading: null,
-			failedAt: 0,
+			retryAt: 0,
 			unreadable: false,
 			removed: false,
 		}
@@ -737,6 +762,7 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 				if (selection) navigator.report(paneId, selection.head)
 			}
 			destroyed = true
+			if (retryTimer !== null) clearTimeout(retryTimer)
 			stopStore()
 			stopGo()
 			stopSync()
