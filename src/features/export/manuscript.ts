@@ -6,6 +6,8 @@ import { statsOf } from '../../model/text'
 import type { NodeId, NodeRow, ProjectMeta, SceneId } from '../../model/types'
 import type { StoredDoc } from '../../storage/protocol'
 
+export { roundedWords, wordCountLabel } from './count'
+
 export interface PMNodeJSON {
 	type: string
 	attrs?: Record<string, unknown>
@@ -51,8 +53,23 @@ function scenesBelow(source: ManuscriptSource, folderId: NodeId, into: NodeRow[]
 	}
 }
 
-function hasFolder(source: ManuscriptSource, parentId: NodeId | null): boolean {
-	return source.store.children(parentId).some((row) => row.kind === 'folder')
+/** How many live scenes are at or below each folder. */
+function sceneCounts(source: ManuscriptSource): Map<NodeId, number> {
+	const counts = new Map<NodeId, number>()
+	const count = (parentId: NodeId | null): number => {
+		let total = 0
+		for (const child of source.store.children(parentId)) {
+			if (child.kind === 'scene') total++
+			else {
+				const n = count(child.id)
+				counts.set(child.id, n)
+				total += n
+			}
+		}
+		return total
+	}
+	count(null)
+	return counts
 }
 
 interface Plan {
@@ -60,58 +77,52 @@ interface Plan {
 	chapters: { title: string; scenes: NodeRow[] }[]
 }
 
-/** Decides the parts and chapters from the tree. A folder that contains folders is a part; any
- * other folder is a chapter. Scenes beside chapter folders form an untitled chapter at their
- * place. Below a part, a folder is always one chapter holding every scene under it. */
-function plan(source: ManuscriptSource): Plan[] {
+/** Decides the parts and chapters from the tree. A folder that contains folders (with scenes
+ * below them) is a part, and what is inside it is read the same way; any other folder with
+ * scenes is a chapter, with every scene below it. Scenes beside chapters form an untitled chapter at their
+ * place. Folders with no scenes below them are ignored. */
+function plan(source: ManuscriptSource, counts: Map<NodeId, number>): Plan[] {
 	const parts: Plan[] = []
-	let loose: Plan | null = null // the untitled part collecting top-level chapters and scenes
-	let run: NodeRow[] | null = null // the open untitled chapter of scenes
+	let part: Plan | null = null
+	let run: NodeRow[] = []
 
-	const closeRun = (into: Plan) => {
-		if (run?.length) into.chapters.push({ title: '', scenes: run })
-		run = null
-	}
-	const ensureLoose = (): Plan => {
-		if (!loose) {
-			loose = { title: '', chapters: [] }
-			parts.push(loose)
-		}
-		return loose
-	}
-
-	for (const row of source.store.children(null)) {
-		if (row.kind === 'scene') {
-			run ??= []
-			run.push(row)
-			ensureLoose()
-		} else if (hasFolder(source, row.id)) {
-			if (loose) closeRun(loose)
-			loose = null
-			const part: Plan = { title: row.title, chapters: [] }
+	const current = (): Plan => {
+		if (!part) {
+			part = { title: '', chapters: [] }
 			parts.push(part)
-			for (const child of source.store.children(row.id)) {
-				if (child.kind === 'scene') {
-					run ??= []
-					run.push(child)
-				} else {
-					closeRun(part)
+		}
+		return part
+	}
+	const flush = () => {
+		if (run.length) current().chapters.push({ title: '', scenes: run })
+		run = []
+	}
+	const visit = (parentId: NodeId | null) => {
+		for (const child of source.store.children(parentId)) {
+			if (child.kind === 'scene') {
+				run.push(child)
+			} else if ((counts.get(child.id) ?? 0) > 0) {
+				flush()
+				const isPart = source.store
+					.children(child.id)
+					.some((row) => row.kind === 'folder' && (counts.get(row.id) ?? 0) > 0)
+				if (!isPart) {
 					const scenes: NodeRow[] = []
 					scenesBelow(source, child.id, scenes)
-					if (scenes.length) part.chapters.push({ title: child.title, scenes })
+					current().chapters.push({ title: child.title, scenes })
+				} else {
+					part = { title: child.title, chapters: [] }
+					parts.push(part)
+					visit(child.id)
+					flush()
+					part = null
 				}
 			}
-			closeRun(part)
-		} else {
-			const part = ensureLoose()
-			closeRun(part)
-			const scenes: NodeRow[] = []
-			scenesBelow(source, row.id, scenes)
-			if (scenes.length) part.chapters.push({ title: row.title, scenes })
 		}
 	}
-	if (loose) closeRun(loose)
-	return parts.filter((part) => part.chapters.length > 0 || part.title !== '')
+	visit(null)
+	flush()
+	return parts.filter((p) => p.chapters.length > 0)
 }
 
 /** Reads the live manuscript: parts, chapters and the scenes' documents as ProseMirror JSON.
@@ -121,8 +132,9 @@ export async function readManuscript(
 	onProgress: (done: number, total: number) => void,
 	signal?: AbortSignal,
 ): Promise<Manuscript> {
-	const plans = plan(source)
-	const kind = hasFolder(source, null) ? 'novel' : 'story'
+	const counts = sceneCounts(source)
+	const plans = plan(source, counts)
+	const kind = [...counts.values()].some((n) => n > 0) ? 'novel' : 'story'
 	const ids = plans.flatMap((p) => p.chapters.flatMap((c) => c.scenes.map((s) => s.id)))
 	const docs = new Map<SceneId, PMNodeJSON>()
 	let words = 0
@@ -154,15 +166,4 @@ export async function readManuscript(
 		})),
 	}))
 	return { parts, words, kind }
-}
-
-/** The word count the first page prints: rounded to the nearest 100 (a half rounds up), and
- * never below 100 for a text that has words. */
-export function roundedWords(words: number): number {
-	if (words <= 0) return 0
-	return Math.max(100, Math.round(words / 100) * 100)
-}
-
-export function wordCountLabel(words: number): string {
-	return `about ${roundedWords(words).toLocaleString('en-US')} words`
 }

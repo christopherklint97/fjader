@@ -127,8 +127,10 @@ describe('header and first page', () => {
 	test('the first page has contact block, count at the right tab, title and byline', async () => {
 		const { document } = await build(story([scene(p(text('x')))]))
 		const all = paragraphs(document)
-		expect(textOf(all[0] ?? '')).toBe('Ada Writer\tabout 2,400 words')
+		expect(textOf(all[0] ?? '')).toBe('Ada Writerabout 2,400 words')
 		expect(all[0]).toMatch(/<w:tab w:val="right" w:pos="9360"\/>/)
+		expect(all[0]).toContain('<w:tab/>') // a tab element, not a tab character
+		expect(all[0]).not.toContain('\t')
 		const flat = all.map(textOf)
 		expect(flat).toContain('1 Main Street')
 		expect(flat).toContain('ada@example.org')
@@ -294,8 +296,44 @@ describe('text fidelity', () => {
 		const { document } = await build(story(scenes))
 		const extracted = paragraphs(document)
 			.map(textOf)
-			.slice(5) // contact block (3 lines), title and byline are added
-			.filter((t) => t !== '' && t !== 'Stars Fall' && t !== 'by Ada Writer')
-		expect(extracted).toEqual(['Ålder är inte allt.', 'Second 😀 line.', '#', '#', 'Third.'])
+			.filter((t) => t !== '' && !/^(Ada Writer|1 Main Street|ada@|Stars Fall$|by )/.test(t))
+		expect(extracted).toEqual(['Ålder är inte allt.', 'Second 😀 line.', '#', 'Third.'])
+	})
+})
+
+describe('scene break edges', () => {
+	test('neighbouring breaks collapse and none stands at a chapter edge', async () => {
+		const { document } = await build(
+			story([
+				scene({ type: 'scene_break' }, p(text('One.')), { type: 'scene_break' }),
+				scene({ type: 'scene_break' }, p(text('Two.')), { type: 'scene_break' }),
+			]),
+		)
+		const body = paragraphs(document)
+			.map(textOf)
+			.filter((t) => t && !/Ada|Main|ada@|about|Stars|^by/.test(t))
+		expect(body).toEqual(['One.', '#', 'Two.'])
+	})
+})
+
+describe('header and properties', () => {
+	test('without a surname or keyword the header is only the page number', async () => {
+		const { zip, names } = await build(story([scene(p(text('x')))]), {
+			surname: '',
+			titleKeyword: '',
+		})
+		const headers = await Promise.all(
+			names
+				.filter((n) => /word\/header\d+\.xml/.test(n))
+				.map(async (n) => (await zip.file(n)?.async('string')) ?? ''),
+		)
+		const full = headers.find((h) => h.includes('PAGE')) ?? ''
+		expect(textOf(full)).toBe('')
+		expect(full).not.toContain(' / ')
+	})
+
+	test('the file does not name an unknown last editor', async () => {
+		const { read } = await build(story([scene(p(text('x')))]))
+		expect(await read('docProps/core.xml')).not.toContain('Un-named')
 	})
 })

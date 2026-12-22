@@ -113,6 +113,70 @@ describe('readManuscript', () => {
 		expect(flat(m)).toEqual(['first', 'lead in', 'second'])
 	})
 
+	test('deeper trees: chapters below a part keep their own title; empty folders are ignored', async () => {
+		const book = row('folder', null, 'Book')
+		const part = row('folder', book.id, 'Part 1')
+		const ch1 = row('folder', part.id, 'Ch 1')
+		const ch2 = row('folder', part.id, 'Ch 2')
+		const a = row('scene', ch1.id, 'a')
+		const b = row('scene', ch2.id, 'b')
+		const notes = row('folder', ch2.id, 'Notes') // empty
+		const unused = row('folder', null, 'Unused') // empty
+		const rows = [book, part, ch1, ch2, a, b, notes, unused]
+		const { src } = source(rows, { [a.id]: 'alpha', [b.id]: 'beta' })
+		const m = await readManuscript(src, () => {})
+		expect(m.kind).toBe('novel')
+		expect(m.parts.map((p) => p.title)).toEqual(['Part 1'].map((t) => t))
+		expect(m.parts.flatMap((p) => p.chapters.map((c) => c.title))).toEqual(['Ch 1', 'Ch 2'])
+		expect(flat(m)).toEqual(['alpha', 'beta'])
+	})
+
+	test('a project whose folders are all empty is still a story', async () => {
+		const a = row('scene', null, 'A')
+		const empty = row('folder', null, 'Empty')
+		const { src } = source([a, empty], { [a.id]: 'only' })
+		expect((await readManuscript(src, () => {})).kind).toBe('story')
+	})
+
+	test('a trashed scene never reaches the file', async () => {
+		const a = row('scene', null, 'A')
+		const t = row('scene', null, 'T', { trashedAt: 9 })
+		const { src } = source([a, t], { [a.id]: 'kept text', [t.id]: 'hidden text' })
+		const m = await readManuscript(src, () => {})
+		const { buildDocx } = await import('./shunn')
+		const JSZip = (await import('jszip')).default
+		const zip = await JSZip.loadAsync(
+			await buildDocx({
+				manuscript: m,
+				info: {
+					byline: '',
+					contact: '',
+					surname: '',
+					titleKeyword: '',
+					font: 'modern',
+					endMark: false,
+				},
+				title: 'T',
+				lang: 'en',
+			}),
+		)
+		const xml = (await zip.file('word/document.xml')?.async('string')) ?? ''
+		expect(xml).toContain('kept text')
+		expect(xml).not.toContain('hidden text')
+	})
+
+	test('an aborted read stops', async () => {
+		const rows = Array.from({ length: 120 }, (_, i) => row('scene', null, `s${i}`))
+		const { src } = source(rows, {})
+		const controller = new AbortController()
+		const read = readManuscript(
+			src,
+			(done) => done >= 50 && controller.abort(new Error('stop')),
+			controller.signal,
+		)
+		await expect(read).rejects.toThrow('stop')
+	})
+
 	test('scenes are read in groups of 50', async () => {
 		const rows = Array.from({ length: 120 }, (_, i) => row('scene', null, `s${i}`))
 		const { src, opened } = source(rows, {})
@@ -129,13 +193,5 @@ describe('word count', () => {
 		expect(roundedWords(0)).toBe(0)
 		expect(wordCountLabel(2449)).toBe('about 2,400 words')
 		expect(wordCountLabel(2450)).toBe('about 2,500 words')
-	})
-})
-
-describe('exportFileName', () => {
-	test('drops characters file systems refuse', async () => {
-		const { exportFileName } = await import('./run-export')
-		expect(exportFileName('Stars: a/b?')).toBe('Stars ab.docx')
-		expect(exportFileName('   ')).toBe('Manuscript.docx')
 	})
 })

@@ -37,6 +37,10 @@ function build(request: ExportRequest, signal: AbortSignal): Promise<Uint8Array>
 			if (event.data.ok) resolve(event.data.bytes)
 			else reject(new Error(event.data.message))
 		}
+		worker.onmessageerror = () => {
+			finish()
+			reject(new Error('the export worker sent an answer that could not be read'))
+		}
 		worker.onerror = (event) => {
 			finish()
 			reject(new Error(event.message || 'the export worker failed'))

@@ -9,11 +9,13 @@ import {
 	Packer,
 	PageNumber,
 	Paragraph,
+	Tab,
 	TabStopType,
 	TextRun,
 } from 'docx'
 import type { ManuscriptInfo } from '../../model/types'
-import { type Manuscript, type PMNodeJSON, wordCountLabel } from './manuscript'
+import { wordCountLabel } from './count'
+import type { Manuscript, PMNodeJSON } from './manuscript'
 
 export const FONTS = { modern: 'Times New Roman', classic: 'Courier New' } as const
 
@@ -143,10 +145,7 @@ function titleBlock(req: ExportRequest, lang: string): Paragraph[] {
 		new Paragraph({
 			spacing: SINGLE,
 			tabStops: [tab],
-			children: [
-				new TextRun({ text: first, language: { value: lang } }),
-				new TextRun({ text: `\t${count}`, language: { value: lang } }),
-			],
+			children: [new TextRun({ children: [first, new Tab(), count], language: { value: lang } })],
 		}),
 		...contact.map(
 			(line) =>
@@ -165,6 +164,33 @@ function titleBlock(req: ExportRequest, lang: string): Paragraph[] {
 	return paragraphs
 }
 
+const HASH = Symbol('scene break')
+
+/** A chapter's paragraphs. A `#` stands between scenes and for a scene break; neighbouring ones
+ * collapse into one, and none stands at the start or end of the chapter. */
+function chapterBody(scenes: PMNodeJSON[], lang: string): Paragraph[] {
+	const items: (Paragraph | typeof HASH)[] = []
+	scenes.filter(hasContent).forEach((scene, i) => {
+		if (i > 0) items.push(HASH)
+		for (const block of scene.content ?? []) {
+			if (block.type === 'scene_break') items.push(HASH)
+			else items.push(...blockParagraphs(block, lang))
+		}
+	})
+	const out: Paragraph[] = []
+	let pending = false
+	for (const item of items) {
+		if (item === HASH) {
+			pending = out.length > 0
+		} else {
+			if (pending) out.push(hash(lang))
+			pending = false
+			out.push(item)
+		}
+	}
+	return out
+}
+
 /** The paragraphs of the whole file. */
 export function manuscriptParagraphs(req: ExportRequest): Paragraph[] {
 	const lang = req.lang
@@ -179,15 +205,16 @@ export function manuscriptParagraphs(req: ExportRequest): Paragraph[] {
 				if (chapter.title) out.push(...openingPage(chapter.title, lang))
 				else out.push(...emptyLines(1, true, lang))
 			}
-			const scenes = chapter.scenes.filter(hasContent)
-			scenes.forEach((scene, i) => {
-				if (i > 0) out.push(hash(lang))
-				for (const block of scene.content ?? []) out.push(...blockParagraphs(block, lang))
-			})
+			out.push(...chapterBody(chapter.scenes, lang))
 		}
 	}
 	if (req.info.endMark) out.push(centered('END', lang))
 	return out
+}
+
+function headerPrefix(info: ManuscriptInfo): string[] {
+	const words = [info.surname, info.titleKeyword].map((w) => w.trim()).filter(Boolean)
+	return words.length ? [`${words.join(' / ')} / `] : []
 }
 
 /** The DOCX file for a manuscript. */
@@ -201,10 +228,7 @@ export async function buildDocx(req: ExportRequest): Promise<Uint8Array> {
 				spacing: SINGLE,
 				children: [
 					new TextRun({
-						children: [
-							`${[info.surname, info.titleKeyword].filter((s) => s.trim()).join(' / ')} / `,
-							PageNumber.CURRENT,
-						],
+						children: [...headerPrefix(info), PageNumber.CURRENT],
 						language: { value: lang },
 					}),
 				],
@@ -214,6 +238,7 @@ export async function buildDocx(req: ExportRequest): Promise<Uint8Array> {
 	const doc = new Document({
 		title: req.title,
 		creator: info.byline,
+		lastModifiedBy: info.byline,
 		styles: {
 			default: {
 				document: {

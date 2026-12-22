@@ -1,8 +1,9 @@
 // "Export manuscript" in the project menu and its dialog (docs/specs/14-docx-export.md).
-import { type FormEvent, useRef, useState } from 'react'
+import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { t } from '../../i18n'
 import type { ManuscriptInfo } from '../../model/types'
+import { isTouch } from '../../platform/env'
 import { saveFile } from '../../platform/save-file'
 import { useProject } from '../../project'
 import { Dialog } from '../../ui/Dialog'
@@ -23,12 +24,23 @@ export function ExportMenuItem() {
 	)
 }
 
+/** True where the file goes through the share sheet, which needs a fresh tap. */
+function needsGesture(): boolean {
+	return isTouch() && typeof navigator.canShare === 'function'
+}
+
 function ExportDialog({ onClose }: { onClose: () => void }) {
 	const project = useProject()
 	const [info, setInfo] = useState<ManuscriptInfo>(() => ({ ...project.store.meta().manuscript }))
 	const [phase, setPhase] = useState<ExportPhase | null>(null)
+	const [ready, setReady] = useState<Uint8Array | null>(null)
 	const abort = useRef<AbortController | null>(null)
-	const busy = phase !== null
+	const cancelButton = useRef<HTMLButtonElement>(null)
+	const exportButton = useRef<HTMLButtonElement>(null)
+	const busy = phase !== null && ready === null
+
+	// Closing the dialog by any route, including the project screen going away, stops the export.
+	useEffect(() => () => abort.current?.abort(new DOMException('cancelled', 'AbortError')), [])
 
 	function cancel() {
 		abort.current?.abort(new DOMException('cancelled', 'AbortError'))
@@ -41,32 +53,58 @@ function ExportDialog({ onClose }: { onClose: () => void }) {
 
 	async function run(event: FormEvent) {
 		event.preventDefault()
-		if (busy) return
+		if (busy || abort.current) return
 		const controller = new AbortController()
 		abort.current = controller
 		setPhase({ phase: 'reading', done: 0, total: 0 })
+		cancelButton.current?.focus() // the focused button is about to be disabled
 		try {
 			await project.store.setMeta({ manuscript: info })
 			const bytes = await exportDocx(project, info, setPhase, controller.signal)
 			controller.signal.throwIfAborted()
-			const name = exportFileName(project.store.meta().title)
-			await saveFile(name, bytes, DOCX_MIME)
-			showToast(t('export.done', { name }))
-			onClose()
+			if (needsGesture()) {
+				// A share sheet opens only from a tap, and the export has taken seconds.
+				setReady(bytes)
+				return
+			}
+			await deliver(bytes)
 		} catch (error) {
 			if (!controller.signal.aborted) {
 				showToast(t('export.failed', { message: String(error) }), 0)
 			}
 			setPhase(null)
+			exportButton.current?.focus()
 		} finally {
 			abort.current = null
 		}
 	}
 
-	const text =
-		phase?.phase === 'reading'
-			? t('export.reading', { done: phase.done, total: phase.total })
-			: t('export.building')
+	async function deliver(bytes: Uint8Array) {
+		const name = exportFileName(project.store.meta().title)
+		try {
+			await saveFile(name, bytes, DOCX_MIME)
+		} catch (error) {
+			if (error instanceof DOMException && error.name === 'AbortError') return // sheet dismissed
+			throw error
+		}
+		showToast(t('export.done', { name }))
+		onClose()
+	}
+
+	function share() {
+		if (!ready) return
+		deliver(ready).catch((error) => showToast(t('export.failed', { message: String(error) }), 0))
+	}
+
+	const text = ready
+		? t('export.ready')
+		: phase?.phase === 'reading'
+			? phase.total > 0
+				? t('export.reading', { done: phase.done, total: phase.total })
+				: ''
+			: phase
+				? t('export.building')
+				: ''
 	const set = <K extends keyof ManuscriptInfo>(key: K, value: ManuscriptInfo[K]) =>
 		setInfo((prev) => ({ ...prev, [key]: value }))
 
@@ -144,14 +182,25 @@ function ExportDialog({ onClose }: { onClose: () => void }) {
 						{text}
 					</progress>
 				) : null}
-				{phase ? <p role="status">{text}</p> : null}
+				<p role="status">{text}</p>
 				<div className="fj-actions fj-actions--end">
-					<button type="button" className="fj-button" onClick={close}>
+					<button ref={cancelButton} type="button" className="fj-button" onClick={close}>
 						{t('export.cancel')}
 					</button>
-					<button type="submit" className="fj-button fj-button--primary" disabled={busy}>
-						{t('export.start')}
-					</button>
+					{ready ? (
+						<button type="button" className="fj-button fj-button--primary" onClick={share}>
+							{t('export.share')}
+						</button>
+					) : (
+						<button
+							ref={exportButton}
+							type="submit"
+							className="fj-button fj-button--primary"
+							disabled={busy}
+						>
+							{t('export.start')}
+						</button>
+					)}
 				</div>
 			</form>
 		</Dialog>

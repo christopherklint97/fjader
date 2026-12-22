@@ -24,15 +24,15 @@ The writer exports the manuscript as a DOCX file in standard manuscript format, 
   ```ts
   export interface ManuscriptPart { title: string; chapters: ManuscriptChapter[] }      // a story has one part with one untitled chapter
   export interface ManuscriptChapter { title: string; scenes: PMNodeJSON[] }
-  export function readManuscript(project: Project, onProgress: (done: number, total: number) => void): Promise<{ parts: ManuscriptPart[]; words: number; kind: 'story' | 'novel' }>
+  export function readManuscript(source: ManuscriptSource, onProgress: (done: number, total: number) => void, signal?: AbortSignal): Promise<{ parts: ManuscriptPart[]; words: number; kind: 'story' | 'novel' }>
   ```
-  It reads documents with `storage.openDocs` in groups of 50 scenes and converts them with `model/convert.ts`. Scenes directly inside a part folder, beside chapter folders, form an untitled chapter at that place.
+  It reads documents with `storage.openDocs` in groups of 50 scenes and converts them with `model/convert.ts`. `ManuscriptSource` is the part of `Project` it reads (`profile`, `storage.openDocs`, `store.meta` and `store.children`). A folder that contains folders (with scenes below them) is a part; any other folder with scenes is a chapter holding every scene below it; folders with no scenes are ignored, and a project whose folders are all empty is a story. Scenes directly inside a part folder, beside chapter folders, form an untitled chapter at that place. It yields to the browser between scenes and stops when the signal aborts.
 - `docx.worker.ts`: a worker, started for one export, that receives the structure and the `ManuscriptInfo` and returns the file's bytes. The `docx` package is imported only here, so it loads only when exporting.
 - `shunn.ts`: the mapping, pure and unit-tested:
 
   | Model | DOCX |
   |---|---|
-  | paragraph | body paragraph: line spacing exactly double, first-line indent 0.5 inch, no space between paragraphs |
+  | paragraph | body paragraph: line spacing exactly 24 pt (`w:line` 480, rule `exact`), first-line indent 0.5 inch, no space between paragraphs |
   | heading (any level) | paragraph without indent, bold, kept with the next paragraph |
   | block quote | paragraphs indented 0.5 inch on both sides, no first-line indent |
   | scene break, and the boundary between two scenes | centred paragraph containing `#` |
@@ -57,7 +57,7 @@ None in the schema; stores the dialog's values in the `manuscript` key of `meta`
 Unit tests unzip the produced file and inspect `word/document.xml`, `word/styles.xml` and the header part.
 
 1. Page margins are 1440 twentieths of a point on all four sides; the page size is US Letter.
-2. Body paragraphs have line spacing 480 with the exact-or-auto rule set to double, a first-line indent of 720, and left alignment.
+2. Body paragraphs have line spacing 480 with the rule `exact`, a first-line indent of 720, and left alignment.
 3. The font is Times New Roman at 24 half-points when Modern is chosen and Courier New when Classic is chosen.
 4. The first page has no header; later pages have a right-aligned header with the surname, the keyword and a page number field.
 5. A story of 2,449 words prints "about 2,400 words"; 2,450 prints "about 2,500 words".

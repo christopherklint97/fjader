@@ -98,6 +98,8 @@ export const en = {
 	'export.reading': 'Reading scenes: {done} of {total}',
 	'export.building': 'Building the file…',
 	'export.progress': 'Export progress',
+	'export.ready': 'The file is ready.',
+	'export.share': 'Share file',
 	'export.done': 'Exported {name}',
 	'export.failed': 'The export failed: {message}',
 	'dialog.close': 'Close',
