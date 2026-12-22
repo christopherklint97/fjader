@@ -61,6 +61,10 @@ test('export and restore the fixture as a backup', async ({ page }) => {
 		.getByRole('status')
 		.filter({ hasText: /^Saved$/ })
 		.waitFor()
+	// The opened project settles first: the tree's update that follows opening comes about 200 ms
+	// after "Saved" (at four times slowdown) and is no part of the backup, but would land in the
+	// measure.
+	await page.waitForTimeout(1000)
 	// The end: saveFile turns the bytes into a download link.
 	await page.evaluate(() => {
 		const w = window as unknown as Timing
