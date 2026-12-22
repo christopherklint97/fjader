@@ -125,8 +125,12 @@ test('tree: open, choose a row, move', async ({ page, context }) => {
 			const id = `chapter-${3 + n}`
 			const list = document.querySelector('[role="tree"]') as HTMLElement
 			list.scrollTop = 0
-			await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
-			const row = list.querySelector(`[data-node-id="${id}"]`) as HTMLElement
+			const found = () => list.querySelector<HTMLElement>(`[data-node-id="${id}"]`)
+			for (let tries = 0; !found() && tries < 60; tries++) {
+				await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+			}
+			const row = found()
+			if (!row) throw new Error(`no row for ${id}`)
 			row.focus()
 			const before = [...document.querySelectorAll('[role="treeitem"]')].map(
 				(e) => (e as HTMLElement).dataset.nodeId,
