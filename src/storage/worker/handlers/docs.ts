@@ -1,7 +1,7 @@
 // Document handlers (architecture.md section 6.3): loading scenes and the two notifications of
 // the write path.
 import { type ClipboardPiece, partOf, pieceOf } from '../../../model/clipboard'
-import { docFromYdoc, ydocFromStored } from '../../../model/convert'
+import { docFromThrowawayYdoc, ydocFromStored } from '../../../model/convert'
 import type { SceneId } from '../../../model/types'
 import type { ClipboardPart, StoredDoc } from '../../protocol'
 import { compactScene } from '../compact'
@@ -40,7 +40,7 @@ export const docHandlers = {
 				log.map((row) => row[0] as Uint8Array),
 			)
 			try {
-				pieces.push(pieceOf(partOf(docFromYdoc(ydoc, ctx.profile), part)))
+				pieces.push(pieceOf(partOf(docFromThrowawayYdoc(ydoc, ctx.profile), part)))
 			} finally {
 				ydoc.destroy()
 			}

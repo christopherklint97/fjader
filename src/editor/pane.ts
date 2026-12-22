@@ -27,6 +27,7 @@ import {
 	sameRange,
 } from './selection/cross'
 import { type Insert, type Part, replaceParts, toggleMarkParts } from './selection/edit'
+import { attachMouse } from './selection/mouse'
 import { type Item, idsToMove, manuscriptItems } from './structure'
 import type {
 	EditorCommand,
@@ -60,10 +61,6 @@ const RETRY_MS = 2000
 const CREATED_RETRY_MS = 100
 /** How long a cross-scene selection must stay still before its size is announced. */
 const ANNOUNCE_MS = 500
-/** The band at the top and bottom of the view where a drag scrolls it, and the fastest it
- * scrolls, in px per frame. */
-const DRAG_EDGE = 40
-const DRAG_SPEED = 40
 
 interface Slot {
 	id: SceneId
@@ -916,8 +913,7 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 			box.top + 2,
 			Math.min(box.bottom - 2, (coords.top + coords.bottom) / 2 + rest),
 		)
-		const col = column.getBoundingClientRect()
-		const x = Math.max(col.left + 20, Math.min(col.right - 20, coords.left))
+		const x = coords.left
 		const slot = slotAt(doc.elementFromPoint(x, y))
 		if (!slot) return null
 		return withMounted([slot], () => {
@@ -1051,19 +1047,33 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 		view.focus()
 	}
 
+	/** Selects the whole manuscript. Its two end scenes are not mounted for it (that would cost
+	 * more than the rest); the last is read to find where it ends. */
 	async function selectManuscript() {
 		const first = slots[0]
 		const last = slots[slots.length - 1]
 		if (!first || !last) return
-		await withMounted([first, last], () => {
-			const lastDoc = viewOf(last).state.doc
-			const sel = {
+		if (first === last) {
+			await withMounted([first], () => selectSceneOf(viewOf(first)))
+			return
+		}
+		let lastDoc = docNow(last.id)
+		if (!lastDoc) {
+			const scene = await scenes.acquire(last.id)
+			try {
+				lastDoc = docFromYdoc(scene.ydoc, profile)
+			} finally {
+				scenes.release(last.id)
+			}
+		}
+		if (destroyed || slots[0] !== first || slots[slots.length - 1] !== last) return
+		setCross(
+			{
 				anchor: { sceneId: first.id, offset: 0 },
 				head: { sceneId: last.id, offset: offsetAtPos(lastDoc, edgeOf(lastDoc, 1)) },
-			}
-			if (isCross(sel)) setCross(sel, false)
-			else selectSceneOf(viewOf(first))
-		})
+			},
+			false,
+		)
 	}
 
 	/** Holds back the writer's input while work stores a change. */
@@ -1249,95 +1259,20 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 	scroller.addEventListener('beforeinput', onBeforeInput, true)
 	scroller.addEventListener('drop', onDrop, true)
 
-	// The mouse: Shift with a click, and dragging from one scene into another, extend the
-	// selection across scenes; dragging near the top or bottom edge scrolls. On touch the system's
-	// selection stays inside one scene.
-	let pointerType = 'mouse'
-	let drag: { from: SceneId; x: number; y: number; frame: number | null } | null = null
-
-	const onPointerDown = (event: PointerEvent) => {
-		pointerType = event.pointerType
-		if (event.button !== 0 || event.target === scroller) return
-		if (event.shiftKey && pointerType === 'mouse') return
-		clearCross()
-		const slot = slotAt(event.target as Element)
-		if (pointerType === 'mouse' && slot?.scene) {
-			drag = { from: slot.id, x: event.clientX, y: event.clientY, frame: null }
-			doc.addEventListener('pointermove', onDragMove, true)
-			doc.addEventListener('pointerup', endDrag, true)
-			doc.addEventListener('pointercancel', endDrag, true)
-		}
-	}
-	const onMouseDown = (event: MouseEvent) => {
-		if (event.button !== 0 || !event.shiftKey || pointerType !== 'mouse') return
-		const slot = slotAt(event.target as Element)
-		const view = slot?.scene?.view
-		const anchor = cross?.anchor ?? selectionOf(caretSlot())?.anchor
-		if (!slot || !view || !anchor || (!cross && anchor.sceneId === slot.id)) return
-		const hit = view.posAtCoords({ left: event.clientX, top: event.clientY })
-		if (!hit) return
-		event.preventDefault()
-		event.stopPropagation()
-		const head = { sceneId: slot.id, offset: offsetAtPos(view.state.doc, hit.pos) }
-		setCross({ anchor, head }, true)
-	}
-	const onDragMove = (event: PointerEvent) => {
-		if (!drag) return
-		if (!(event.buttons & 1)) return endDrag()
-		drag.x = event.clientX
-		drag.y = event.clientY
-		dragTo()
-		drag.frame ??= requestAnimationFrame(dragScroll)
-	}
-	function endDrag() {
-		if (drag?.frame) cancelAnimationFrame(drag.frame)
-		drag = null
-		doc.removeEventListener('pointermove', onDragMove, true)
-		doc.removeEventListener('pointerup', endDrag, true)
-		doc.removeEventListener('pointercancel', endDrag, true)
-	}
-	/** Extends the selection to the point under the pointer, when that is in another scene. */
-	function dragTo() {
-		if (!drag) return
-		const box = scroller.getBoundingClientRect()
-		const col = column.getBoundingClientRect()
-		const x = Math.max(col.left + 20, Math.min(col.right - 20, drag.x))
-		const y = Math.max(box.top + 2, Math.min(box.bottom - 2, drag.y))
-		const from = slotById.get(drag.from)
-		const slot = slotAt(doc.elementFromPoint(x, y))
-		if (!from?.scene || !slot) return
-		if (slot === from) return clearCross()
-		const view = slot.scene?.view
-		if (!view) return
-		const anchor = cross?.anchor ?? selectionOf(from)?.anchor
-		if (!anchor) return
-		const hit = view.posAtCoords({ left: x, top: y })
-		const pos = hit ? hit.pos : edgeOf(view.state.doc, slot.index > from.index ? -1 : 1)
-		const head = { sceneId: slot.id, offset: offsetAtPos(view.state.doc, pos) }
-		if (cross && cross.head.sceneId === head.sceneId && cross.head.offset === head.offset) return
-		setCross({ anchor, head }, false)
-	}
-	/** While the pointer is near the top or bottom edge, scrolls a little each frame. */
-	function dragScroll() {
-		if (!drag) return
-		drag.frame = null
-		const box = scroller.getBoundingClientRect()
-		const over =
-			drag.y < box.top + DRAG_EDGE
-				? drag.y - (box.top + DRAG_EDGE)
-				: drag.y > box.bottom - DRAG_EDGE
-					? drag.y - (box.bottom - DRAG_EDGE)
-					: 0
-		if (over === 0) return
-		const before = scroller.scrollTop
-		scroller.scrollTop += Math.sign(over) * Math.min(DRAG_SPEED, Math.max(2, Math.abs(over) / 2))
-		if (scroller.scrollTop === before) return
-		update()
-		dragTo()
-		drag.frame = requestAnimationFrame(dragScroll)
-	}
-	scroller.addEventListener('pointerdown', onPointerDown, true)
-	scroller.addEventListener('mousedown', onMouseDown, true)
+	const sceneOfSlot = (slot: Slot | undefined) =>
+		slot && { id: slot.id, index: slot.index, view: slot.scene?.view ?? null }
+	const detachMouse = attachMouse({
+		scroller,
+		column,
+		sceneAt: (el) => sceneOfSlot(slotAt(el)),
+		sceneById: (id) => sceneOfSlot(slotById.get(id)),
+		cross: () => cross,
+		anchorIn: (sceneId) =>
+			selectionOf(sceneId ? (slotById.get(sceneId) ?? null) : caretSlot())?.anchor ?? null,
+		setCross,
+		clearCross,
+		scrolled: update,
+	})
 
 	// On touch, the selection menu: "Select scene" and "Select all", while an editor has focus.
 	const bar = doc.createElement('div')
@@ -1566,9 +1501,7 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 			destroyed = true
 			if (retryTimer !== null) clearTimeout(retryTimer)
 			if (announceTimer) clearTimeout(announceTimer)
-			endDrag()
-			scroller.removeEventListener('pointerdown', onPointerDown, true)
-			scroller.removeEventListener('mousedown', onMouseDown, true)
+			detachMouse()
 			live.remove()
 			bar.remove()
 			stopStore()

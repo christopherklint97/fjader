@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import * as Y from 'yjs'
 import {
 	BODY,
+	docFromThrowawayYdoc,
 	docFromYdoc,
 	emptySceneState,
 	SceneDocError,
@@ -17,6 +18,7 @@ describe('convert', () => {
 			const back = docFromYdoc(ydocFromStored(stateFromDoc(doc), []), prose)
 			expect(back.toJSON()).toEqual(doc.toJSON())
 			expect(back.eq(doc)).toBe(true)
+			expect(docFromThrowawayYdoc(ydocFromStored(stateFromDoc(doc), []), prose).eq(doc)).toBe(true)
 		}
 	})
 
@@ -100,6 +102,10 @@ describe('convert', () => {
 			return t
 		}
 		function expectError(ydoc: Y.Doc, code: SceneDocError['code']) {
+			// The in-place reading finds the same fault, in its own copy here.
+			const throwaway = new Y.Doc()
+			Y.applyUpdate(throwaway, Y.encodeStateAsUpdate(ydoc))
+			expect(() => docFromThrowawayYdoc(throwaway, prose)).toThrow(SceneDocError)
 			const before = Y.encodeStateAsUpdate(ydoc)
 			let error: unknown
 			try {

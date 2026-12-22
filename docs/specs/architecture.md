@@ -379,6 +379,7 @@ export interface StorageClient {
   openDocs(sceneIds: SceneId[]): Promise<StoredDoc[]>     // buffers are transferred
   appendUpdate(sceneId: SceneId, seq: number, bytes: Uint8Array): void   // notification
   closeDoc(sceneId: SceneId): void                                       // notification
+  clipboardContent(parts: ClipboardPart[]): Promise<ClipboardPiece[]>    // package 07: copying scenes not in memory
 
   // search (package 09)
   search(q: SearchQuery, limit: number): Promise<SearchResult>
@@ -540,6 +541,7 @@ export function createEditorPane(host: HTMLElement, deps: {
   scenes: SceneStore
   undo: UndoCoordinator
   navigator: Navigator
+  storage: Pick<StorageClient, 'clipboardContent'>  // package 07
 }): EditorPane
 
 export interface EditorPane {

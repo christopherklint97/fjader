@@ -12,7 +12,7 @@ import type { Position, SceneId } from '../../model/types'
 import type { SceneStore, UndoCoordinator } from '../../project/types'
 
 export interface EditDeps {
-	scenes: Pick<SceneStore, 'apply' | 'acquire' | 'release'>
+	scenes: Pick<SceneStore, 'apply' | 'acquire' | 'release' | 'prefetch'>
 	undo: Pick<UndoCoordinator, 'group'>
 	profile: FormatProfile
 }
@@ -26,6 +26,29 @@ export interface Part {
  * paragraph break, pasted content, or nothing. */
 export type Insert = { text: string } | { split: true } | { slice: Slice } | null
 
+/** Loads the parts' scenes in one request and holds them in memory while fn runs, so that the
+ * changes to them do not each wait for their own load. */
+async function holding<T>(
+	deps: EditDeps,
+	parts: readonly Part[],
+	fn: () => Promise<T>,
+): Promise<T> {
+	const ids = parts.map((part) => part.sceneId)
+	deps.scenes.prefetch(ids)
+	const held: SceneId[] = []
+	try {
+		await Promise.all(
+			ids.map(async (id) => {
+				await deps.scenes.acquire(id)
+				held.push(id)
+			}),
+		)
+		return await fn()
+	} finally {
+		for (const id of held) deps.scenes.release(id)
+	}
+}
+
 /** Removes the parts' text and inserts `insert` where the first part begins. Returns the caret's
  * place afterwards: after the inserted content, or where the selection began. */
 export async function replaceParts(
@@ -38,28 +61,30 @@ export async function replaceParts(
 	let caret: Position = { sceneId: first.sceneId, offset: first.part.from ?? 0 }
 	const empty = deps.profile.schema.topNodeType.createAndFill()
 	if (!empty) throw new Error(`profile ${deps.profile.id} has no empty document`)
-	await deps.undo.group(async () => {
-		for (const [index, { sceneId, part }] of parts.entries()) {
-			await deps.scenes.apply(sceneId, 'edit', (doc) => {
-				const tr = new Transform(doc)
-				if (part.from === null && part.to === null) {
-					// Wholly selected: left empty (one empty paragraph), not removed.
-					tr.replaceWith(0, doc.content.size, empty.content)
-				} else {
-					const from = part.from === null ? 0 : posAtOffset(doc, part.from)
-					const to = part.to === null ? doc.content.size : posAtOffset(doc, part.to)
-					if (to > from) tr.delete(from, to)
-				}
-				if (index === 0) {
-					const at =
-						part.from === null ? 1 : Math.min(posAtOffset(doc, part.from), tr.doc.content.size)
-					const end = insertAt(tr, at, insert)
-					caret = { sceneId, offset: offsetAtPos(tr.doc, end) }
-				}
-				return tr
-			})
-		}
-	})
+	await holding(deps, parts, () =>
+		deps.undo.group(async () => {
+			for (const [index, { sceneId, part }] of parts.entries()) {
+				await deps.scenes.apply(sceneId, 'edit', (doc) => {
+					const tr = new Transform(doc)
+					if (part.from === null && part.to === null) {
+						// Wholly selected: left empty (one empty paragraph), not removed.
+						tr.replaceWith(0, doc.content.size, empty.content)
+					} else {
+						const from = part.from === null ? 0 : posAtOffset(doc, part.from)
+						const to = part.to === null ? doc.content.size : posAtOffset(doc, part.to)
+						if (to > from) tr.delete(from, to)
+					}
+					if (index === 0) {
+						const at =
+							part.from === null ? 1 : Math.min(posAtOffset(doc, part.from), tr.doc.content.size)
+						const end = insertAt(tr, at, insert)
+						caret = { sceneId, offset: offsetAtPos(tr.doc, end) }
+					}
+					return tr
+				})
+			}
+		}),
+	)
 	return caret
 }
 
@@ -109,18 +134,20 @@ export async function toggleMarkParts(
 	parts: readonly Part[],
 	type: MarkType,
 ): Promise<void> {
-	const remove = await allMarked(deps, parts, type)
-	await deps.undo.group(async () => {
-		for (const { sceneId, part } of parts) {
-			await deps.scenes.apply(sceneId, 'edit', (doc) => {
-				const tr = new Transform(doc)
-				const from = part.from === null ? 0 : posAtOffset(doc, part.from)
-				const to = part.to === null ? doc.content.size : posAtOffset(doc, part.to)
-				if (to <= from) return tr
-				if (remove) tr.removeMark(from, to, type)
-				else tr.addMark(from, to, type.create())
-				return tr
-			})
-		}
+	await holding(deps, parts, async () => {
+		const remove = await allMarked(deps, parts, type)
+		await deps.undo.group(async () => {
+			for (const { sceneId, part } of parts) {
+				await deps.scenes.apply(sceneId, 'edit', (doc) => {
+					const tr = new Transform(doc)
+					const from = part.from === null ? 0 : posAtOffset(doc, part.from)
+					const to = part.to === null ? doc.content.size : posAtOffset(doc, part.to)
+					if (to <= from) return tr
+					if (remove) tr.removeMark(from, to, type)
+					else tr.addMark(from, to, type.create())
+					return tr
+				})
+			}
+		})
 	})
 }

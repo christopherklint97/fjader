@@ -116,7 +116,10 @@ test.describe('with a keyboard and a mouse', () => {
 
 		// 1: Down from the last line keeps the horizontal position; Up comes back.
 		const lastLine = aText.slice(aText.lastIndexOf('\n') + 1)
-		await jump(page, a, aText.length - Math.floor(lastLine.length / 4))
+		// A few characters into the last visual line.
+		await jump(page, a, aText.length)
+		await page.keyboard.press(apple ? 'Meta+ArrowLeft' : 'Home')
+		for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight')
 		const x = await caretX(page)
 		await page.keyboard.press('ArrowDown')
 		await expect.poll(async () => (await head(page))?.sceneId).toBe(b)

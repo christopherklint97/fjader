@@ -432,6 +432,68 @@ const editor = {
 			if (!changes.some((c) => c.kind === 'paragraph')) throw new Error('nothing differs')
 			return { ms, edits }
 		},
+		/** Select All twice and Copy in the focused editor (docs/specs/07-cross-scene-editing.md):
+		 * from the first key press to the clipboard content ready. */
+		async copyAll(): Promise<{ ms: number; selected: number; chars: number }> {
+			const p = need(project, 'project')
+			const target = document.activeElement as HTMLElement
+			const apple = /mac|iphone|ipad|ipod|ios/i.test(navigator.platform)
+			const ids = p.store.manuscript()
+			const last = ids[ids.length - 1] as string
+			const start = performance.now()
+			for (let i = 0; i < 2; i++) {
+				target.dispatchEvent(
+					new KeyboardEvent('keydown', {
+						key: 'a',
+						code: 'KeyA',
+						ctrlKey: !apple,
+						metaKey: apple,
+						bubbles: true,
+						cancelable: true,
+					}),
+				)
+			}
+			while (need(pane, 'pane').selection()?.head.sceneId !== last) {
+				await new Promise((resolve) => setTimeout(resolve, 0))
+			}
+			const selected = performance.now() - start
+			const { text } = await editor.copy()
+			return { ms: performance.now() - start, selected, chars: text.length }
+		},
+		/** The storage worker's part of copying the whole manuscript, alone. */
+		async storageCopy(): Promise<number> {
+			const p = need(project, 'project')
+			const parts = p.store.manuscript().map((sceneId) => ({ sceneId, from: null, to: null }))
+			const start = performance.now()
+			await p.storage.clipboardContent(parts)
+			return performance.now() - start
+		},
+		/** Deletes a selection from one scene's middle to the middle of the scene `count` scenes
+		 * later: from the key press to the change stored in every scene and the caret placed. */
+		async deleteAcross(sceneId: string, count: number): Promise<number> {
+			const p = need(project, 'project')
+			const ids = p.store.manuscript()
+			const end = ids[ids.indexOf(sceneId) + count] as string
+			const current = need(pane, 'pane')
+			current.setSelection({ anchor: { sceneId, offset: 5 }, head: { sceneId: end, offset: 5 } })
+			while (current.selection()?.head.sceneId !== end) {
+				await new Promise((resolve) => setTimeout(resolve, 0))
+			}
+			await frame()
+			const target = document.activeElement as HTMLElement
+			const start = performance.now()
+			target.dispatchEvent(
+				new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true }),
+			)
+			await new Promise((resolve) => setTimeout(resolve, 0))
+			while (scroller().classList.contains('fj-editor--busy')) {
+				await new Promise((resolve) => setTimeout(resolve, 0))
+			}
+			const ms = performance.now() - start
+			const middle = ids[ids.indexOf(sceneId) + 1] as string
+			if ((await editor.text(middle)) !== '') throw new Error('the middle scene was not emptied')
+			return ms
+		},
 		latencyStart() {
 			meter = new LatencyMeter(document)
 		},
