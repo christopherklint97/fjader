@@ -605,15 +605,14 @@ const RowView = memo(function RowView(props: RowProps) {
 			<span
 				className="fj-tree__twist"
 				aria-hidden="true"
+				data-folder={folder ? '' : undefined}
 				data-open={folder && expanded ? '' : undefined}
 				onClick={(event) => {
 					if (!folder) return
 					event.stopPropagation()
 					api.current.toggle(node.id)
 				}}
-			>
-				{folder ? '›' : ''}
-			</span>
+			></span>
 			<span className="fj-tree__icon" aria-hidden="true" data-kind={node.kind} />
 			{editing ? (
 				<RenameInput
@@ -634,9 +633,7 @@ const RowView = memo(function RowView(props: RowProps) {
 					title={status}
 				/>
 			) : null}
-			<span className="fj-tree__words" aria-hidden="true">
-				{numbers.format(words)}
-			</span>
+			<span className="fj-tree__words" aria-hidden="true" data-words={numbers.format(words)} />
 			<span id={detailId} hidden>
 				{detail}
 			</span>
@@ -646,21 +643,17 @@ const RowView = memo(function RowView(props: RowProps) {
 				data-handle=""
 				tabIndex={-1}
 				aria-label={t('tree.drag', { title })}
-			>
-				<span aria-hidden="true">⋮⋮</span>
-			</button>
+			></button>
 			<button
 				type="button"
-				className="fj-tree__button"
+				className="fj-tree__button fj-tree__more"
 				tabIndex={-1}
 				aria-label={t('tree.actions', { title })}
 				onClick={(event) => {
 					event.stopPropagation()
 					api.current.menu(node.id, event.currentTarget)
 				}}
-			>
-				<span aria-hidden="true">⋯</span>
-			</button>
+			></button>
 		</div>
 	)
 })

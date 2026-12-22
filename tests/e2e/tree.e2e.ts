@@ -146,7 +146,7 @@ test.describe('wide screen', () => {
 		await dialog.getByLabel('Labels').fill('night, rain')
 		await expectNoA11yViolations(page)
 		await dialog.getByRole('button', { name: 'Save' }).click()
-		await expect(item(page, 'B1')).toHaveAttribute('aria-label', /^B1, Draft, /)
+		await expect(item(page, 'B1')).toHaveAccessibleName(/^B1 Draft, /)
 		await expectNoA11yViolations(page)
 	})
 
@@ -200,7 +200,7 @@ test.describe('wide screen', () => {
 		await expect(editor).toBeFocused()
 		await page.keyboard.type('Before after')
 		// 8: the count in the row follows within a second.
-		await expect(item(page, 'Untitled scene').locator('.fj-tree__words')).toHaveText('2', {
+		await expect(item(page, 'Untitled scene').locator('.fj-tree__words')).toHaveAttribute('data-words', '2', {
 			timeout: 1000,
 		})
 		await expect(page.locator('.fj-tree__total')).toContainText('2 words')

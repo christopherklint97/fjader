@@ -309,3 +309,20 @@
 	color: var(--color-text-muted);
 	font-size: var(--font-size-1);
 }
+
+/* Glyphs and counts are drawn here so that a row's text is its title alone. */
+.fj-tree__twist[data-folder]::before {
+	content: "›";
+}
+
+.fj-tree__words::before {
+	content: attr(data-words);
+}
+
+.fj-tree__handle::before {
+	content: "⋮⋮";
+}
+
+.fj-tree__more::before {
+	content: "⋯";
+}

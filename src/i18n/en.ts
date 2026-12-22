@@ -262,7 +262,7 @@ export const en = {
 	'trash.purge': 'Delete for good',
 	'trash.emptyAll': 'Empty Trash',
 	'trash.restoreItem': 'Restore {title}',
-	'trash.purgeItem': 'Delete {title} for good',
+	'trash.purgeItem': 'Delete for good: {title}',
 	'trash.confirmOne':
 		'Delete “{title}” for good? Snapshots of its scenes are deleted too. This cannot be undone.',
 	'trash.confirmAll':
