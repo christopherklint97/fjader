@@ -2,7 +2,7 @@
 // "Export backup" to the bytes handed to saveFile, the file's size, the restore from choosing the
 // file to the project listed, and (Chromium, the only engine with long task entries) the longest
 // main-thread task during each.
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { expectLibrary } from '../e2e/app'
@@ -88,14 +88,14 @@ test('export and restore the fixture as a backup', async ({ page }) => {
 	if (chromium)
 		report('backup-export-longest-task', exported.longest, budgets.backup.longestTask.phone)
 
+	// A fresh library page, so that closing the project is not counted in the restore.
 	await page.goto('./#/')
 	await expectLibrary(page)
+	await page.reload()
+	await expectLibrary(page)
 	await watch(page, 'change')
-	await page.locator('input[type="file"]').setInputFiles({
-		name: download.suggestedFilename(),
-		mimeType: 'application/octet-stream',
-		buffer: readFileSync(file),
-	})
+	// A path, not a buffer: Playwright builds a buffer's File in the page, on the main thread.
+	await page.locator('input[type="file"]').setInputFiles(file)
 	await page.waitForFunction(
 		() => {
 			const listed = [...document.querySelectorAll('.fj-projects__open')].some((e) =>
