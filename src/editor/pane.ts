@@ -112,6 +112,10 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 		planWindow(
 			slots.length,
 			(i) => (slots[i] as Slot).el.offsetTop,
+			(i) => {
+				const el = (slots[i] as Slot).el
+				return el.offsetTop + el.offsetHeight
+			},
 			scroller.scrollTop - column.offsetTop,
 			scroller.clientHeight,
 		)
@@ -204,7 +208,8 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 				if (slot.pending) scenes.release(slot.id)
 				else slot.pending = sceneDoc
 				if (slot === jumpTarget) holdTop(slot, () => mountNow(slot))
-				else if (inSpan(plan().visible, slot.index)) {
+				else if (inSpan(plan().visible, slot.index) || isPinned(slot)) {
+					// Visible, or focused while it loaded (feed navigation to a far slot).
 					keepAnchor(scroller, () => mountNow(slot))
 				}
 				update()

@@ -41,30 +41,40 @@ export function slotAt(count: number, topOf: (i: number) => number, y: number): 
 	return lo
 }
 
-function spanAround(count: number, topOf: (i: number) => number, from: number, to: number): Span {
-	return { first: slotAt(count, topOf, from), last: slotAt(count, topOf, Math.max(from, to)) }
+type Edge = (i: number) => number
+
+/** The slots intersecting from..to. A slot that ends above `from`, in the gap before the next
+ * slot (where a folder heading sits), is left out. */
+function spanAround(count: number, topOf: Edge, bottomOf: Edge, from: number, to: number): Span {
+	let first = slotAt(count, topOf, from)
+	const last = slotAt(count, topOf, Math.max(from, to))
+	if (first < last && bottomOf(first) <= from) first++
+	return { first, last }
 }
 
 /** The plan for a viewport from scrollTop to scrollTop + viewport (scroll coordinates). */
 export function planWindow(
 	count: number,
-	topOf: (i: number) => number,
+	topOf: Edge,
+	bottomOf: Edge,
 	scrollTop: number,
 	viewport: number,
 ): Plan {
 	if (count === 0) return { visible: EMPTY, window: EMPTY, prefetch: EMPTY }
 	const bottom = scrollTop + Math.max(1, viewport) - 1
 	return {
-		visible: spanAround(count, topOf, scrollTop, bottom),
+		visible: spanAround(count, topOf, bottomOf, scrollTop, bottom),
 		window: spanAround(
 			count,
 			topOf,
+			bottomOf,
 			scrollTop - MARGIN_SCREENS * viewport,
 			bottom + MARGIN_SCREENS * viewport,
 		),
 		prefetch: spanAround(
 			count,
 			topOf,
+			bottomOf,
 			scrollTop - PREFETCH_SCREENS * viewport,
 			bottom + PREFETCH_SCREENS * viewport,
 		),
