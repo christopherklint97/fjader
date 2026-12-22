@@ -13,9 +13,10 @@ export interface DialogProps {
 	className?: string
 	/** While true, Escape and the close button do nothing (a write that must not be cut off). */
 	locked?: boolean
-	/** Whether focus goes back to where it was when the dialog closes (true). A dialog that
-	 * closes to move focus somewhere else sets this false, so that it is not taken back. */
-	returnFocus?: boolean
+	/** Called after the dialog has closed, by any route, once focus has gone back to where it was.
+	 * Quick open goes somewhere from here, so that the focus it gives the editor is not taken
+	 * back by the dialog closing. */
+	onClosed?: () => void
 }
 
 export function Dialog({
@@ -25,7 +26,7 @@ export function Dialog({
 	children,
 	className,
 	locked,
-	returnFocus = true,
+	onClosed,
 }: DialogProps) {
 	const ref = useRef<HTMLDialogElement>(null)
 	const returnFocusTo = useRef<HTMLElement | null>(null)
@@ -46,16 +47,8 @@ export function Dialog({
 		}
 	}, [open])
 
-	const giveFocusBack = useRef(returnFocus)
-	giveFocusBack.current = returnFocus
-
 	// Closing by unmounting still returns focus.
-	useEffect(
-		() => () => {
-			if (giveFocusBack.current) returnFocusTo.current?.focus()
-		},
-		[],
-	)
+	useEffect(() => () => returnFocusTo.current?.focus(), [])
 
 	return (
 		<dialog
@@ -69,9 +62,10 @@ export function Dialog({
 			}}
 			onClose={(event) => {
 				if (event.target !== event.currentTarget) return
-				if (returnFocus) returnFocusTo.current?.focus()
+				returnFocusTo.current?.focus()
 				returnFocusTo.current = null
 				if (open) onClose()
+				onClosed?.()
 			}}
 		>
 			<header className="fj-dialog__header">

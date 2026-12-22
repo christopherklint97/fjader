@@ -90,6 +90,8 @@ test.describe('on a desktop', () => {
 		await page.getByRole('button', { name: 'Go forward' }).click()
 		await expect(sceneEditor(page, 'scene-1-1')).toBeFocused()
 		await expect(page.getByRole('button', { name: 'Go forward' })).toBeDisabled()
+		// The editor reports the caret a moment after a jump; wait so that it has.
+		await page.waitForTimeout(600)
 
 		// 5: the shortcut a second time in the paragraph removes the bookmark.
 		await page.keyboard.press('ControlOrMeta+d')
@@ -106,7 +108,13 @@ test('9: quick open and the top bar on a phone', async ({ page }) => {
 	// Back and forward stay in the top bar, which does not overflow the screen.
 	await expect(bar.getByRole('button', { name: 'Go back' })).toBeDisabled()
 	await expect(bar.getByRole('button', { name: 'Go forward' })).toBeDisabled()
-	expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+	const width = page.viewportSize()?.width ?? 390
+	for (const button of await bar.getByRole('button').all()) {
+		const box = await button.boundingBox()
+		const right = box ? box.x + box.width : 0
+		const name = (await button.getAttribute('aria-label')) ?? (await button.textContent())
+		expect(right, `right edge of "${name}"`).toBeLessThanOrEqual(width)
+	}
 
 	await bar.getByRole('button', { name: 'Quick open' }).click()
 	const dialog = page.getByRole('dialog', { name: 'Quick open' })

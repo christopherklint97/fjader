@@ -1,7 +1,7 @@
 // Quick open (docs/specs/10-navigation.md): a field over the text that goes to a scene or folder.
 // The combobox and list box pattern of WAI-ARIA: focus stays in the field, the active result is
 // named by aria-activedescendant, and Up, Down and Enter work from the field.
-import { type KeyboardEvent, useEffect, useId, useMemo, useState } from 'react'
+import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { t } from '../../i18n'
 import { useProject } from '../../project'
 import { Dialog } from '../../ui/Dialog'
@@ -16,7 +16,8 @@ export function QuickOpen({ open, onClose }: { open: boolean; onClose: () => voi
 	const optionId = (i: number) => `${base}-option-${i}`
 	const [query, setQuery] = useState('')
 	const [active, setActive] = useState(0)
-	const [returnFocus, setReturnFocus] = useState(true)
+	// Where to go once the dialog has closed (see Dialog's onClosed).
+	const chosen = useRef<QuickOpenItem | null>(null)
 
 	// The list is built when quick open opens: the tree does not change while it is over the text.
 	const items = useMemo(() => (open ? collectItems(project) : []), [open, project])
@@ -30,7 +31,7 @@ export function QuickOpen({ open, onClose }: { open: boolean; onClose: () => voi
 		if (!open) return
 		setQuery('')
 		setActive(0)
-		setReturnFocus(true)
+		chosen.current = null
 	}, [open])
 
 	useEffect(() => {
@@ -39,9 +40,7 @@ export function QuickOpen({ open, onClose }: { open: boolean; onClose: () => voi
 
 	function choose(item: QuickOpenItem | undefined) {
 		if (!item) return
-		// The editor takes the focus; the dialog must not give it back to the button.
-		setReturnFocus(false)
-		navigator.goTo(item.target, { focus: true })
+		chosen.current = item
 		onClose()
 	}
 
@@ -75,7 +74,13 @@ export function QuickOpen({ open, onClose }: { open: boolean; onClose: () => voi
 			onClose={onClose}
 			title={t('quickOpen.title')}
 			className="fj-quickopen"
-			returnFocus={returnFocus}
+			onClosed={() => {
+				// After the close: the browser has put the focus back where it was, and the editor
+				// takes it from there. One task later than choosing, far inside the 16 ms allowed.
+				const item = chosen.current
+				chosen.current = null
+				if (item) navigator.goTo(item.target, { focus: true })
+			}}
 		>
 			<input
 				type="text"
