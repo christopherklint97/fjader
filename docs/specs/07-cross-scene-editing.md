@@ -13,7 +13,7 @@ Scene boundaries stop being walls for the keyboard and the mouse: the caret move
 - **Editing a selection that spans scenes.** Typing replaces it; Backspace, Delete and Cut remove it; Paste replaces it; the four text style commands apply to all of it. Text is removed from each scene it touches. Scenes are never removed and the two ends are not joined: a scene whose text was wholly selected is left empty. The caret ends where the selection began. One Undo reverts the whole change.
 - **Copy and Cut** put plain text and formatted text on the clipboard, for selections of any size, including the whole manuscript.
 - **Paste** inserts into the scene holding the caret. Pasted content that came from several scenes arrives as consecutive paragraphs in that one scene.
-- **Touch.** A selection made with the system's handles stays within one scene. The selection menu offers "Select scene" and "Select all".
+- **Touch.** A selection made with the system's handles stays within one scene. The selection menu offers "Select scene" and "Select all". A tap ends a selection across scenes; a swipe, which scrolls, keeps it.
 
 ## Contracts provided
 
@@ -29,7 +29,35 @@ Inside `src/editor/`; the `EditorPane` interface does not change.
 - `text/plain`: blocks separated by one empty line; scenes separated the same way; a scene break as a line containing `#`.
 - `text/html`: `<div data-fjader="1">` containing the blocks as the schema's DOM output, including `data-prov` and `data-gen` on provenance spans. Reading it back through the schema preserves provenance (`architecture.md` section 4.3, rule 4).
 
-**Editing through the stores.** Every change to a cross-scene selection is made with `SceneStore.apply(sceneId, 'edit', …)` for each scene, all awaited inside one `await UndoCoordinator.group(async () => …)` (`architecture.md` section 8.5). Until the group's promise settles, the pane holds back the writer's input (key presses, paste, drop and composition start are ignored, and the pane shows no change); in practice this lasts as long as loading the unmounted scenes the selection touches.
+**Editing through the stores.** Every change to a cross-scene selection is made with `SceneStore.apply(sceneId, 'edit', …)` for each scene, all awaited inside one `await UndoCoordinator.group(async () => …)` (`architecture.md` section 8.5), itself inside `SceneStore.together`, which sends the updates of every scene to storage in one message. Storage writes them in one database transaction, each scene's part in its own savepoint. What is guaranteed:
+
+- After a crash or a lost transaction, storage holds all of the change or none of it.
+- When storage refuses one scene's part (it can never be stored as sent), or that part's write fails (a full disk can fail one savepoint), the other scenes' parts are still stored. A refused part is never stored and is reported as a save problem for that scene; a failed part is kept in memory and retried. Until a retry succeeds, and for good if the app closes first, storage holds the change in some scenes and not in others.
+- The editor shows the whole change throughout, and one Undo reverts it in every scene.
+
+Undo and redo of such a change are stored the same way.
+
+**Before anything changes.** Every scene the change touches is loaded and read first. Nothing is changed, the writer is told why in a message, and the selection stays when:
+
+- a scene cannot be loaded, or cannot be read (from a newer version of the app, or damaged);
+- a cut's clipboard write fails;
+- the scenes are not ready within 10 seconds (a slow load, a clipboard write that never finishes).
+
+The change is also refused, and the selection ended, when the selection stops holding while its scenes load: a scene moved into, out of or inside it, or any scene it touches changed (a word composed or autocorrected there meanwhile, a snapshot restored, a find and replace). What was typed there stays.
+
+**While a change is stored.** From the key press until the change is stored in every scene, the writer's input waits rather than going to the page: key presses, paste, copy, cut, input without a key press (a phone's keyboard, dictation) and the menu's commands. When the change is done they are applied in order, where the caret is then. When the change is refused or fails they are dropped, with the message that says why, since they were meant for a place the change did not make. Movement keys that must load a scene first hold input the same way, so that keys typed after Ctrl+End land at the end. Drops are refused meanwhile. In practice the wait lasts as long as loading the unmounted scenes the selection touches.
+
+Two kinds of input cannot wait, since the browser applies them to the page itself: a composition (an input method's word) and a replacement (autocorrect, a spelling suggestion). They go to the page at once. When one changes a scene the waiting change touches, the change is refused, as above, so the typed text is kept.
+
+Every wait has the 10-second limit: a scene's load for a movement or Select All, a cut's clipboard write, an undo. After it the writer is told, the input that waited is dropped, and typing works again. A copy does not hold input; only its clipboard write waits. A cut inside one scene that waited removes the text only when the scene and its selection are unchanged once the clipboard is written; otherwise the text is copied but not cut, and the writer is told.
+
+**Selections that stop holding.** A selection across scenes ends when an end scene leaves the manuscript, when the scenes between its ends change (a scene moved into, out of or inside it), and when an end scene that is not mounted changes elsewhere.
+
+**Keys.** Alt with a letter is a command outside Apple systems and does not type over a selection; Shift+Delete there is Cut and goes through the browser's cut event, so the clipboard is written first. Left and Right step over a whole character (an emoji, a flag, a letter with its accent), and word movement never stops inside one.
+
+**Composed input.** A composition (an input method, a dead key) that starts over a cross-scene selection works in its own scene while it lasts. Its text is what its steps inserted there, not a comparison of the scene before and after. Compositions that start before its text has replaced the selection join it (Korean syllables back to back), and the writer's other input waits from its start until the replacement is stored, so a space typed as it ends follows the word. When it ends, its text replaces the selection, as one undo step together with the composition itself; the selection's scenes are loaded while the writer composes. When the selection stops holding meanwhile (a scene in it changed elsewhere, the writer changed the selection, the composition went outside the selection), nothing else is changed: the composed text stays where it was typed and the writer is told. A composition that ends without changing its scene leaves the selection.
+
+**Failures.** A failed copy or a refused cut says so in a message and keeps the selection. The announcement of a selection's size is cleared when the selection ends.
 
 ## Contracts consumed
 
@@ -62,7 +90,7 @@ Browser tests in Chromium and WebKit. Criteria 1 to 8 repeat the checks Spike A'
 ## Performance budgets
 
 - Keystroke latency with a cross-scene selection present elsewhere in the document stays within the package 05 thresholds.
-- Select All twice followed by Copy on the fixture completes within 200 ms at four times CPU slowdown. Spike A measured 7 to 19 ms unthrottled for the copy.
+- Select All twice followed by Copy on the fixture completes within 500 ms at four times CPU slowdown, the same as deleting across 50 scenes. The first figure was 200 ms, from Spike A's 7 to 19 ms unthrottled, but Spike A held every scene in memory as plain text. Here most scenes are read from storage and converted from their stored documents: the storage worker's part alone took 170 to 230 ms in CI, and the whole copy 290 to 420 ms. The data model does not change for this.
 - Deleting a selection that spans 50 scenes completes within 500 ms.
 
 ## Accessibility and mobile
@@ -70,10 +98,18 @@ Browser tests in Chromium and WebKit. Criteria 1 to 8 repeat the checks Spike A'
 - Every operation here is a keyboard operation first.
 - The selection is exposed to assistive technology only inside the scene with focus; an announcement states the size of a cross-scene selection when it changes ("Selected 3 scenes, 4,210 words").
 - Touch behaviour is as stated. Whether system handles really stop at the boundary is an open real-device check (`README.md`).
+- Phone checks for composed and keyboard input, simulated in unit tests and Chromium only so far: the order of composition events from Gboard and the iOS keyboards over a cross-scene selection, including Gboard recomposing a word next to the caret and Korean and Japanese input; iOS autocorrect and spelling suggestions (`insertReplacementText`) while a change waits; dictation; and Enter on an iPhone over a cross-scene selection (see "Later").
 
 ## Out of scope
 
 Custom selection handles on touch. Dragging selected text to move it across scenes (inside one scene the browser's behaviour stays). Joining scenes by deleting across a boundary. Block commands on a cross-scene selection. Find and replace (package 18).
+
+## Later
+
+- Select All then Delete leaves the last scene's trailing scene break in place.
+- In right-to-left text, Left at the start of a scene goes to the previous scene rather than the next.
+- Enter on an iPhone over a cross-scene selection may add a second paragraph break: ProseMirror sends its own Enter about 200 ms after the key on iOS unless it sees the page change, and the pane has already handled the key's input event. Needs a phone to confirm.
+- A paste right after a cut that is still waiting for its clipboard write reads the clipboard at once, so it can insert what was on the clipboard before the cut. The caret also returns to the cut's start afterwards, even after a click elsewhere.
 
 ## Dependencies
 

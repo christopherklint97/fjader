@@ -6,6 +6,7 @@
 //
 // It is not imported by app code; every package's unit tests may use it.
 import * as Y from 'yjs'
+import { type ClipboardPiece, partOf, pieceOf } from '../../model/clipboard'
 import { docFromYdoc, emptySceneState } from '../../model/convert'
 import { prose } from '../../model/prose'
 import { statsOf } from '../../model/text'
@@ -21,6 +22,7 @@ import type {
 } from '../../model/types'
 import type {
 	Bookmark,
+	ClipboardPart,
 	NewNode,
 	SnapshotKind,
 	SnapshotMeta,
@@ -29,6 +31,7 @@ import type {
 	StorageErrorCode,
 	StorageEvent,
 	StoredDoc,
+	UpdateToStore,
 } from '../protocol'
 import { localDay } from '../worker/env'
 
@@ -102,6 +105,8 @@ function statsOfState(state: Uint8Array, updates: Iterable<Uint8Array> = []): Sc
 export class MemoryStorageClient implements StorageClient {
 	/** Every appendUpdate received, in order, including ones sent while closed. */
 	readonly sent: SentUpdate[] = []
+	/** The size of every appendUpdates received, in order. */
+	readonly batches: number[] = []
 	/** Every closeDoc received, in order. */
 	readonly closed: SceneId[] = []
 	/** Number of calls per method. */
@@ -532,12 +537,39 @@ export class MemoryStorageClient implements StorageClient {
 		this.scheduleCommit()
 	}
 
+	appendUpdates(updates: UpdateToStore[]): void {
+		this.count('appendUpdates')
+		this.batches.push(updates.length)
+		const copies = updates.map((u) => ({ sceneId: u.sceneId, seq: u.seq, bytes: u.bytes.slice() }))
+		this.sent.push(...copies)
+		if (this.projectId === null) return
+		this.queue.push(...copies)
+		this.scheduleCommit()
+	}
+
 	closeDoc(sceneId: SceneId): void {
 		this.count('closeDoc')
 		this.closed.push(sceneId)
 		if (this.projectId === null) return
 		this.commit()
 		this.compact(sceneId)
+	}
+
+	async clipboardContent(parts: ClipboardPart[]): Promise<ClipboardPiece[]> {
+		await this.enter('clipboardContent')
+		this.commit()
+		return parts.map((part) => {
+			const scene = this.docs.get(part.sceneId)
+			if (!scene) throw new MemoryStorageError('not-found', `no scene ${part.sceneId}`)
+			const ydoc = new Y.Doc()
+			Y.applyUpdate(ydoc, scene.state)
+			for (const update of scene.log.values()) Y.applyUpdate(ydoc, update)
+			try {
+				return pieceOf(partOf(docFromYdoc(ydoc, prose), part))
+			} finally {
+				ydoc.destroy()
+			}
+		})
 	}
 
 	// ------------------------------------------------------------ search (package 09)

@@ -46,6 +46,10 @@ export interface SceneStore {
 	acquireNow(sceneId: SceneId): SceneDoc | null
 	release(sceneId: SceneId): void
 	apply(sceneId: SceneId, origin: EditOrigin, edit: (doc: PMNode) => Transform): Promise<void>
+	/** Runs fn and sends storage the updates made meanwhile together when it ends, to be stored
+	 * in one transaction: a change across scenes is kept whole or not at all (package 07). Nested
+	 * and overlapping calls send once, when the last ends. */
+	together<T>(fn: () => Promise<T>): Promise<T>
 	saveState(): 'saved' | 'saving' | 'error'
 	subscribe(listener: () => void): () => void
 

@@ -4,7 +4,7 @@ import type { StorageError, StorageEvent } from './protocol'
 
 export type ToWorker =
 	| { kind: 'request'; id: number; method: string; args: unknown[] }
-	| { kind: 'notify'; method: 'appendUpdate' | 'closeDoc'; args: unknown[] }
+	| { kind: 'notify'; method: 'appendUpdate' | 'appendUpdates' | 'closeDoc'; args: unknown[] }
 	/** Test hooks; the worker answers them only in the harness build. */
 	| { kind: 'debug'; id: number; op: string; args: unknown[] }
 

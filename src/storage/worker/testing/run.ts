@@ -17,6 +17,8 @@ export interface TestWorker {
 	call<T = unknown>(method: string, ...args: unknown[]): Promise<T>
 	open(p: Record<string, unknown> & { projectId: ProjectId }): Promise<ProjectMeta>
 	append(sceneId: string, seq: number, bytes: Uint8Array): void
+	/** appendUpdates: several updates in one message. */
+	appendMany(updates: { sceneId: string; seq: number; bytes: Uint8Array }[]): void
 	closeDoc(sceneId: string): void
 	db(): Db
 	/** Resolves once pred holds for some event, or rejects after ms. */
@@ -67,6 +69,9 @@ export function startWorker(env: NodeEnv, options: Partial<WorkerOptions> = FAST
 		open: (p) => call<ProjectMeta>('open', p),
 		append(sceneId, seq, bytes) {
 			worker.receive({ kind: 'notify', method: 'appendUpdate', args: [sceneId, seq, bytes] })
+		},
+		appendMany(updates) {
+			worker.receive({ kind: 'notify', method: 'appendUpdates', args: [updates] })
 		},
 		closeDoc(sceneId) {
 			worker.receive({ kind: 'notify', method: 'closeDoc', args: [sceneId] })

@@ -35,17 +35,37 @@ export function docFromYdoc(ydoc: Y.Doc, profile: FormatProfile): PMNode {
 	const fragment = ydoc.getXmlFragment(BODY)
 	if (fragment.length === 0) return emptyDoc(profile)
 	checkNames(fragment, profile.schema)
-
-	// y-prosemirror deletes, inside the Y.Doc it reads, every element it cannot turn into a node.
-	// Read a throwaway copy so that ydoc never changes; any such deletion means the content is bad.
+	// y-prosemirror deletes, inside the Y.Doc it reads, every element it cannot turn into a node:
+	// read a throwaway copy so that ydoc never changes.
 	const copy = new Y.Doc()
 	Y.applyUpdate(copy, Y.encodeStateAsUpdate(ydoc))
+	try {
+		return convertInPlace(copy, profile)
+	} finally {
+		copy.destroy()
+	}
+}
+
+/** docFromYdoc for a Y.Doc that is read once and destroyed (one built from storage for a single
+ * task): read in place, without docFromYdoc's copy, which is most of its time. ydoc may be
+ * changed, so it must not be used for anything else afterwards. */
+export function docFromThrowawayYdoc(ydoc: Y.Doc, profile: FormatProfile): PMNode {
+	const fragment = ydoc.getXmlFragment(BODY)
+	if (fragment.length === 0) return emptyDoc(profile)
+	checkNames(fragment, profile.schema)
+	return convertInPlace(ydoc, profile)
+}
+
+/** Converts ydoc's body; any element y-prosemirror deletes because it cannot build it means the
+ * content is bad. */
+function convertInPlace(ydoc: Y.Doc, profile: FormatProfile): PMNode {
 	let dropped = false
-	copy.on('update', () => {
+	const onUpdate = () => {
 		dropped = true
-	})
-	const doc = yXmlFragmentToProseMirrorRootNode(copy.getXmlFragment(BODY), profile.schema)
-	copy.destroy()
+	}
+	ydoc.on('update', onUpdate)
+	const doc = yXmlFragmentToProseMirrorRootNode(ydoc.getXmlFragment(BODY), profile.schema)
+	ydoc.off('update', onUpdate)
 	if (dropped) throw new SceneDocError('corrupt', 'scene has content the schema rejects')
 	try {
 		doc.check()

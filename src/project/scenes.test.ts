@@ -157,6 +157,33 @@ describe('the write path', () => {
 		expect(plainText(docFromYdoc(stored, project.profile))).toBe('acde')
 	})
 
+	test('together: updates made while it runs are sent in one message when it ends', async () => {
+		const { client, project, first } = await memoryProject({ autoCommit: false })
+		const second = await project.store.createScene(null, first)
+		const before = client.sent.length
+		await project.scenes.together(async () => {
+			await typeAtEnd(project, first, 'a')
+			await project.scenes.together(() => typeAtEnd(project, second.id, 'b'))
+			// Nothing has left yet, also after the inner call ended.
+			expect(client.sent.length).toBe(before)
+			expect(project.scenes.saveState()).toBe('saving')
+			// A restart meanwhile sends none of them: they go together at the end.
+			await client.restart()
+			expect(client.sent.length).toBe(before)
+			await typeAtEnd(project, first, 'c')
+		})
+		expect(client.batches.at(-1)).toBe(3)
+		expect(client.sent.slice(before).map((u) => [u.sceneId === first ? 'A' : 'B', u.seq])).toEqual([
+			['A', 1],
+			['B', 1],
+			['A', 2],
+		])
+		client.commit()
+		expect(project.scenes.saveState()).toBe('saved')
+		const stored = client.storedYdoc(first) as Y.Doc
+		expect(plainText(docFromYdoc(stored, project.profile))).toBe('ac')
+	})
+
 	test('a discarded event drops the held updates of that scene', async () => {
 		const { client, project, first } = await memoryProject({ autoCommit: false })
 		await typeAtEnd(project, first, 'a')

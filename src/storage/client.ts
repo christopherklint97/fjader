@@ -3,6 +3,7 @@
 // transfers large byte buffers, delivers events, and owns recovery (section 6.4, step 8): the
 // restart after three failed attempts or when the worker dies, and the `restarted` and
 // `stopped` events.
+import type { ClipboardPiece } from '../model/clipboard'
 import type { ProjectId, ProjectMeta } from '../model/types'
 import type { FromWorker, ToWorker } from './messages'
 import type {
@@ -233,7 +234,7 @@ class Client implements StorageClient {
 		return this.post<T>(worker, method, args, transfer)
 	}
 
-	private notify(method: 'appendUpdate' | 'closeDoc', args: unknown[]): void {
+	private notify(method: 'appendUpdate' | 'appendUpdates' | 'closeDoc', args: unknown[]): void {
 		// While restarting or stopped, nothing is sent: the SceneStore holds every update that is
 		// not durable and re-sends it on `restarted`.
 		if (!this.worker || this.projectId === null || this.restarting || this.stoppedWith) return
@@ -433,8 +434,15 @@ class Client implements StorageClient {
 	appendUpdate(...args: Parameters<StorageClient['appendUpdate']>): void {
 		this.notify('appendUpdate', args)
 	}
+	/** In one message, so that the worker queues them in one step and commits them together. */
+	appendUpdates(...args: Parameters<StorageClient['appendUpdates']>): void {
+		this.notify('appendUpdates', args)
+	}
 	closeDoc(...args: Parameters<StorageClient['closeDoc']>): void {
 		this.notify('closeDoc', args)
+	}
+	clipboardContent(parts: Parameters<StorageClient['clipboardContent']>[0]) {
+		return this.request<ClipboardPiece[]>('clipboardContent', [parts])
 	}
 
 	// ---------------------------------------------------------------- later packages

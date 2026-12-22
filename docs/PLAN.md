@@ -113,6 +113,7 @@ Changes from the proposed table, each from a spike finding:
 - Storage budgets (tree, document load, write batch, snapshot, restore) are the thresholds Spike B tested and passed. Spike B measured loading with 100 logged changes (2 to 15 ms) and 500 (up to 75 ms in WebKit), not 200; 200 is the compaction threshold, chosen between the two. A document's change log is folded into its stored state at 200 changes or 32 KB, which is what keeps loading inside 50 ms.
 - Restore for a 10,000-word scene is allowed 250 ms: restoring as a new change, which undo and sync need, took 78 to 182 ms in Spike B.
 - One known miss: typing in a 10,000-word scene at four times CPU slowdown had a 95th percentile of 44 ms (Spike A). Four times slowdown of the test host is slower than the target phones, so the budget stands and the phone check decides.
+- Possible later improvement: lighter tree rows. The tree's rows add about a fifth to the page's elements, and a restyle of the whole page (after a dialog closes) grows by the same share.
 
 ## 7. Navigation
 

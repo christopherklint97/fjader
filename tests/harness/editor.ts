@@ -3,15 +3,17 @@
 // nothing to the pane; the app's own screen is tested in tests/e2e/editor-app.e2e.ts.
 import '../../src/ui/tokens.css'
 import '../../src/editor/editor.css'
+import type { MarkType } from 'prosemirror-model'
 import { Transform } from 'prosemirror-transform'
 import { createEditorPane, type EditorEvent, type EditorPane } from '../../src/editor'
 import { compareWithCurrent } from '../../src/features/snapshots/compare'
 import { restoreSnapshot } from '../../src/features/snapshots/restore'
 import { docFromYdoc } from '../../src/model/convert'
-import { plainText } from '../../src/model/text'
+import { plainText, posAtOffset } from '../../src/model/text'
 import { openProject } from '../../src/project'
 import type { Project } from '../../src/project/types'
 import { createStorageClient } from '../../src/storage/client'
+import { currentToasts } from '../../src/ui/toasts'
 import {
 	countCorrections,
 	LatencyMeter,
@@ -98,6 +100,7 @@ const editor = {
 			scenes: project.scenes,
 			undo: project.undo,
 			navigator: project.navigator,
+			storage: project.storage,
 		})
 		pane.subscribe((e) => events.push(e))
 		corrections = countCorrections(scroller())
@@ -130,8 +133,117 @@ const editor = {
 		)
 	},
 
+	/** Takes a manual snapshot of a scene; returns its id. */
+	async snapshot(sceneId: string): Promise<string> {
+		return (await need(project, 'project').storage.createSnapshot(sceneId, 'manual')).id
+	},
+
+	/** Restores a snapshot as the snapshots panel does. */
+	async restoreSnapshot(id: string): Promise<void> {
+		await restoreSnapshot(need(project, 'project'), id)
+	},
+
+	/** The text of a scene that carries the mark, and each marked run's attributes. */
+	async marked(sceneId: string, mark: string): Promise<{ text: string; attrs: unknown[] }> {
+		const p = need(project, 'project')
+		const doc = await p.scenes.acquire(sceneId)
+		try {
+			let text = ''
+			const attrs: unknown[] = []
+			docFromYdoc(doc.ydoc, p.profile).descendants((node) => {
+				const found = node.marks.find((m) => m.type.name === mark)
+				if (node.isText && found) {
+					text += node.text
+					attrs.push(found.attrs)
+				}
+			})
+			return { text, attrs }
+		} finally {
+			p.scenes.release(sceneId)
+		}
+	},
+
+	/** Marks a scene's text between two offsets as written by AI, through SceneStore.apply. */
+	addProvenance(sceneId: string, from: number, to: number, gen: string) {
+		const p = need(project, 'project')
+		return p.scenes.apply(sceneId, 'edit', (doc) =>
+			new Transform(doc).addMark(
+				posAtOffset(doc, from),
+				posAtOffset(doc, to),
+				(doc.type.schema.marks.provenance as MarkType).create({ origin: 'ai', gen }),
+			),
+		)
+	},
+
+	/** What a copy or cut in the focused editor puts on the clipboard, as the pane writes it: on
+	 * the event's data at once, or afterwards through navigator.clipboard (which is replaced for
+	 * the call, so that the test reads what was written without the system clipboard). */
+	async copy(type: 'copy' | 'cut' = 'copy'): Promise<{ text: string; html: string }> {
+		const clipboard = navigator.clipboard as Partial<Clipboard>
+		let written: Promise<{ text: string; html: string }> | null = null
+		const read = async (items: ClipboardItem[]) => {
+			const item = items[0] as ClipboardItem
+			const text = await (await item.getType('text/plain')).text()
+			const html = await (await item.getType('text/html')).text()
+			return { text, html }
+		}
+		clipboard.write = (items: ClipboardItem[]) => {
+			written = read(items)
+			return written.then(() => {})
+		}
+		clipboard.writeText = (text: string) => {
+			written = Promise.resolve({ text, html: '' })
+			return Promise.resolve()
+		}
+		try {
+			const data = new DataTransfer()
+			const target = document.activeElement ?? document.body
+			target.dispatchEvent(
+				new ClipboardEvent(type, { clipboardData: data, bubbles: true, cancelable: true }),
+			)
+			if (written) return await written
+			return { text: data.getData('text/plain'), html: data.getData('text/html') }
+		} finally {
+			delete clipboard.write
+			delete clipboard.writeText
+		}
+	},
+
+	/** Pastes data into the focused editor, as the browser's paste event would. */
+	paste(types: Record<string, string>) {
+		const data = new DataTransfer()
+		for (const [type, value] of Object.entries(types)) data.setData(type, value)
+		const target = document.activeElement ?? document.body
+		target.dispatchEvent(
+			new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+		)
+	},
+
+	/** The viewport point at the start of a character of a mounted scene's first or last block. */
+	pointAt(sceneId: string, index: number, last = false): { x: number; y: number } {
+		const editor = host.querySelector(`.slot[data-scene-id="${sceneId}"] > .ProseMirror`)
+		const block = last ? editor?.lastElementChild : editor?.firstElementChild
+		const walker = document.createTreeWalker(block as Node, NodeFilter.SHOW_TEXT)
+		let left = index
+		for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+			const length = (node as Text).length
+			if (left < length) {
+				const range = document.createRange()
+				range.setStart(node, left)
+				range.setEnd(node, left + 1)
+				const rect = range.getClientRects()[0] ?? range.getBoundingClientRect()
+				return { x: rect.left + 1, y: (rect.top + rect.bottom) / 2 }
+			}
+			left -= length
+		}
+		throw new Error(`no character ${index} in that block of ${sceneId}`)
+	},
+
 	scroller,
 	frame,
+
+	/** The messages shown to the writer (toasts), oldest first. */
+	toasts: () => currentToasts().map((toast) => toast.message),
 
 	/** The ids of the scenes with a mounted editor. */
 	mounted: () =>
@@ -333,6 +445,68 @@ const editor = {
 			const ms = performance.now() - start
 			if (!changes.some((c) => c.kind === 'paragraph')) throw new Error('nothing differs')
 			return { ms, edits }
+		},
+		/** Select All twice and Copy in the focused editor (docs/specs/07-cross-scene-editing.md):
+		 * from the first key press to the clipboard content ready. */
+		async copyAll(): Promise<{ ms: number; selected: number; chars: number }> {
+			const p = need(project, 'project')
+			const target = document.activeElement as HTMLElement
+			const apple = /mac|iphone|ipad|ipod|ios/i.test(navigator.platform)
+			const ids = p.store.manuscript()
+			const last = ids[ids.length - 1] as string
+			const start = performance.now()
+			for (let i = 0; i < 2; i++) {
+				target.dispatchEvent(
+					new KeyboardEvent('keydown', {
+						key: 'a',
+						code: 'KeyA',
+						ctrlKey: !apple,
+						metaKey: apple,
+						bubbles: true,
+						cancelable: true,
+					}),
+				)
+			}
+			while (need(pane, 'pane').selection()?.head.sceneId !== last) {
+				await new Promise((resolve) => setTimeout(resolve, 0))
+			}
+			const selected = performance.now() - start
+			const { text } = await editor.copy()
+			return { ms: performance.now() - start, selected, chars: text.length }
+		},
+		/** The storage worker's part of copying the whole manuscript, alone. */
+		async storageCopy(): Promise<number> {
+			const p = need(project, 'project')
+			const parts = p.store.manuscript().map((sceneId) => ({ sceneId, from: null, to: null }))
+			const start = performance.now()
+			await p.storage.clipboardContent(parts)
+			return performance.now() - start
+		},
+		/** Deletes a selection from one scene's middle to the middle of the scene `count` scenes
+		 * later: from the key press to the change stored in every scene and the caret placed. */
+		async deleteAcross(sceneId: string, count: number): Promise<number> {
+			const p = need(project, 'project')
+			const ids = p.store.manuscript()
+			const end = ids[ids.indexOf(sceneId) + count] as string
+			const current = need(pane, 'pane')
+			current.setSelection({ anchor: { sceneId, offset: 5 }, head: { sceneId: end, offset: 5 } })
+			while (current.selection()?.head.sceneId !== end) {
+				await new Promise((resolve) => setTimeout(resolve, 0))
+			}
+			await frame()
+			const target = document.activeElement as HTMLElement
+			const start = performance.now()
+			target.dispatchEvent(
+				new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true }),
+			)
+			await new Promise((resolve) => setTimeout(resolve, 0))
+			while (scroller().classList.contains('fj-editor--busy')) {
+				await new Promise((resolve) => setTimeout(resolve, 0))
+			}
+			const ms = performance.now() - start
+			const middle = ids[ids.indexOf(sceneId) + 1] as string
+			if ((await editor.text(middle)) !== '') throw new Error('the middle scene was not emptied')
+			return ms
 		},
 		latencyStart() {
 			meter = new LatencyMeter(document)

@@ -14,6 +14,9 @@ export interface UndoDeps {
 	textOf(sceneId: SceneId): string | null
 	/** The scene's place in manuscript order, -1 when it is not in it. */
 	orderOf(sceneId: SceneId): number
+	/** Runs fn with the updates it makes stored together (SceneStore.together), so that an undo
+	 * or redo across scenes is stored whole. */
+	together?<T>(fn: () => Promise<T>): Promise<T>
 }
 
 interface Attached {
@@ -124,7 +127,9 @@ export function createUndoCoordinator(deps: UndoDeps): ProjectUndo {
 			await groupsDone
 			const entry = undoStack.pop()
 			if (!entry) return null
-			const place = replay(entry, 'undo')
+			const place = deps.together
+				? await deps.together(async () => replay(entry, 'undo'))
+				: replay(entry, 'undo')
 			redoStack.push(entry)
 			notify()
 			return place
@@ -134,7 +139,9 @@ export function createUndoCoordinator(deps: UndoDeps): ProjectUndo {
 			await groupsDone
 			const entry = redoStack.pop()
 			if (!entry) return null
-			const place = replay(entry, 'redo')
+			const place = deps.together
+				? await deps.together(async () => replay(entry, 'redo'))
+				: replay(entry, 'redo')
 			undoStack.push(entry)
 			notify()
 			return place

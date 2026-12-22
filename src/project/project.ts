@@ -42,6 +42,7 @@ export async function createProject(
 	const undo = createUndoCoordinator({
 		textOf: (sceneId) => scenes.textOf(sceneId),
 		orderOf: (sceneId) => store?.indexOf(sceneId) ?? -1,
+		together: (fn) => scenes.together(fn),
 	})
 	const scenes = createSceneStore({ storage, profile, undo })
 	const projectStore = createProjectStore({ storage, profile, scenes, undo, meta, rows })

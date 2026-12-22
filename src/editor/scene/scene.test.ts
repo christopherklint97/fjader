@@ -92,6 +92,21 @@ describe('a mounted scene', () => {
 		close()
 	})
 
+	test('SceneStore.apply that empties a scene just mounted reaches the Y.Doc', async () => {
+		const { project, first } = await memoryProject()
+		await project.scenes.apply(first, 'edit', (doc) =>
+			new Transform(doc).replaceWith(0, doc.content.size, paragraphs('Some', 'text').content),
+		)
+		// The editor's first change empties it (a selection across scenes covers all of it).
+		const { view, close } = await mounted(project, first)
+		await project.scenes.apply(first, 'edit', (doc) =>
+			new Transform(doc).replaceWith(0, doc.content.size, paragraphs('').content),
+		)
+		expect(plainText(view.state.doc)).toBe('')
+		expect(await textOf(project, first)).toBe('')
+		close()
+	})
+
 	test('an empty scene shows the placeholder', async () => {
 		const { project, first } = await memoryProject()
 		const { view, close } = await mounted(project, first)

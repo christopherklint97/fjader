@@ -213,3 +213,63 @@
 	background: color-mix(in srgb, var(--color-accent) 22%, transparent);
 	border-radius: 2px;
 }
+
+/* A selection that spans scenes (docs/specs/07-cross-scene-editing.md) is drawn with decorations
+   in the native selection's colour; the native selection is not drawn meanwhile. */
+.scene-text .xsel,
+.scene-text .xsel-node {
+	background: color-mix(in srgb, var(--color-accent) 28%, transparent);
+}
+.xsel-on .scene-text ::selection {
+	background: transparent;
+}
+/* A change to such a selection is being stored; input waits. */
+.fj-editor--busy {
+	cursor: progress;
+}
+
+/* Announcements for assistive technology. */
+.fj-editor__live {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+/* The selection menu on touch screens. */
+.fj-editor__selectbar {
+	position: absolute;
+	left: 50%;
+	z-index: 2;
+	display: flex;
+	gap: var(--space-1);
+	padding: var(--space-1);
+	transform: translateX(-50%);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-2);
+	background: var(--color-surface-raised);
+	box-shadow: var(--shadow-raised);
+}
+.fj-editor__selectbar[hidden] {
+	display: none;
+}
+.fj-editor__selectbar-button {
+	min-width: var(--target-min);
+	min-height: var(--target-min);
+	padding: 0 var(--space-3);
+	border: none;
+	border-radius: var(--radius-1);
+	background: transparent;
+	color: var(--color-text);
+	font-family: var(--font-ui);
+	font-size: var(--font-size-2);
+}
+.fj-editor__selectbar-button:hover {
+	background: var(--color-hover);
+}
+.fj-editor__selectbar-button:focus-visible {
+	outline: none;
+	box-shadow: var(--focus-ring);
+}

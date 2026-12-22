@@ -38,6 +38,7 @@ export function EditorPanes() {
 			scenes: project.scenes,
 			undo: project.undo,
 			navigator: project.navigator,
+			storage: project.storage,
 		})
 		setActive?.(pane)
 		return () => {

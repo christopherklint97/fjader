@@ -1,6 +1,7 @@
 // The storage protocol (architecture.md section 6.3): the types both sides of the storage
 // worker share. Package 03 implements lifecycle, tree, documents and project settings; the
 // other handlers belong to the packages named beside them.
+import type { ClipboardPiece, ScenePart } from '../model/clipboard'
 import type {
 	NewProject,
 	NodeId,
@@ -25,9 +26,21 @@ export type StorageErrorCode =
 	| 'invalid' // bad arguments, including an invalid search pattern
 	| 'not-implemented' // the handler has not been built yet
 
+/** One update for appendUpdates. */
+export interface UpdateToStore {
+	sceneId: SceneId
+	seq: number
+	bytes: Uint8Array
+}
+
 export interface StorageError {
 	code: StorageErrorCode
 	message: string
+}
+
+/** A scene's text range to copy (package 07). */
+export interface ClipboardPart extends ScenePart {
+	sceneId: SceneId
 }
 
 export interface StorageClient {
@@ -55,7 +68,13 @@ export interface StorageClient {
 	// documents
 	openDocs(sceneIds: SceneId[]): Promise<StoredDoc[]> // buffers are transferred
 	appendUpdate(sceneId: SceneId, seq: number, bytes: Uint8Array): void // notification
+	// Updates to several scenes that are stored together, in one transaction, or not at all (a
+	// change across scenes, package 07). A notification.
+	appendUpdates(updates: UpdateToStore[]): void
 	closeDoc(sceneId: SceneId): void // notification
+	// The clipboard pieces of parts of stored scenes, one per part (package 07); queued updates
+	// for them are committed first. model/clipboard.ts has the formats.
+	clipboardContent(parts: ClipboardPart[]): Promise<ClipboardPiece[]>
 
 	// search (package 09)
 	search(q: SearchQuery, limit: number): Promise<SearchResult>

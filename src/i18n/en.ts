@@ -322,6 +322,27 @@ export const en = {
 	'editor.untitledScene': 'Untitled scene',
 	'editor.untitledFolder': 'Untitled folder',
 	'editor.emptyScene': 'Empty scene',
+	'editor.selection.cross': 'Selected {scenes} scenes, {words} words',
+	'editor.selection.cross.one': 'Selected {scenes} scenes, 1 word',
+	'editor.selectScene': 'Select scene',
+	'editor.selectAll': 'Select all',
+	'editor.selectionMenu': 'Selection',
+	'editor.change.load':
+		'Nothing was changed: a scene in the selection could not be loaded. Try again.',
+	'editor.change.unreadable':
+		'Nothing was changed: the selection includes a scene that cannot be shown here.',
+	'editor.change.stale':
+		'Nothing was changed: the manuscript changed before the change could be made.',
+	'editor.change.timeout': 'Nothing was changed: it took too long. Try again.',
+	'editor.change.failed': 'The change could not be completed. Undo puts the text back.',
+	'editor.cut.failed': 'Nothing was cut: the selection could not be copied.',
+	'editor.cut.changed':
+		'The selection was copied but not cut: it changed before the clipboard was ready.',
+	'editor.copy.failed': 'The selection could not be copied.',
+	'editor.compose.kept':
+		'The selection was not replaced: the manuscript changed while you typed. Your text is where you typed it.',
+	'editor.wait.timeout':
+		'A scene took too long to load. What you typed while it loaded was not applied.',
 	'editor.unreadable.newer':
 		'This scene was saved by a newer version of Fjäder and cannot be shown here. It is kept as it is.',
 	'editor.unreadable.corrupt':
