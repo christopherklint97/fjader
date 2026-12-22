@@ -6,6 +6,7 @@ import {
 	type MouseEvent,
 	memo,
 	type RefObject,
+	useCallback,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
@@ -77,12 +78,41 @@ interface Api {
 	cancel(id: NodeId): void
 }
 
+const COUNT_THROTTLE_MS = 150
+
 export function TreePanel() {
 	const project = useProject()
 	const { store, navigator } = project
 	const projectId = store.meta().projectId
 
-	const version = useSyncExternalStore(store.subscribe, store.version, store.version)
+	// A change to the tree shows at once; word counts that arrive in bursts (a scene's text loaded
+	// by an export, say) are folded into one update.
+	const subscribe = useCallback(
+		(notify: () => void) => {
+			let root = store.children(null)
+			let timer: ReturnType<typeof setTimeout> | undefined
+			const off = store.subscribe(() => {
+				const next = store.children(null)
+				if (next !== root) {
+					root = next
+					clearTimeout(timer)
+					timer = undefined
+					notify()
+				} else if (timer === undefined) {
+					timer = setTimeout(() => {
+						timer = undefined
+						notify()
+					}, COUNT_THROTTLE_MS)
+				}
+			})
+			return () => {
+				off()
+				clearTimeout(timer)
+			}
+		},
+		[store],
+	)
+	const version = useSyncExternalStore(subscribe, store.version, store.version)
 	const readCurrent = () => navigator.current()?.sceneId ?? null
 	const current = useSyncExternalStore(navigator.subscribe, readCurrent, readCurrent)
 

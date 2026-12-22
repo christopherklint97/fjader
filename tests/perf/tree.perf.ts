@@ -39,8 +39,10 @@ test('tree: open, choose a row, move', async ({ page, context }) => {
 			const start = performance.now()
 			button.click()
 			// Until the rows are in the DOM and laid out.
-			const rows = document.querySelectorAll('[role="treeitem"]').length
-			if (rows === 0) throw new Error('the tree did not render')
+			while (document.querySelectorAll('[role="treeitem"]').length === 0) {
+				if (performance.now() - start > 5000) throw new Error('the tree did not render')
+				await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+			}
 			await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
 			return performance.now() - start
 		})
@@ -114,11 +116,14 @@ test('tree: open, choose a row, move', async ({ page, context }) => {
 					cancelable: true,
 				}),
 			)
-			await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-			const after = [...document.querySelectorAll('[role="treeitem"]')].map(
-				(e) => (e as HTMLElement).dataset.nodeId,
-			)
-			if (after.join() === before.join()) throw new Error('the row did not move')
+			const order = () =>
+				[...document.querySelectorAll('[role="treeitem"]')]
+					.map((e) => (e as HTMLElement).dataset.nodeId)
+					.join()
+			while (order() === before.join()) {
+				if (performance.now() - start > 5000) throw new Error('the row did not move')
+				await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+			}
 			return performance.now() - start
 		}, i)
 		moves.push(time)
