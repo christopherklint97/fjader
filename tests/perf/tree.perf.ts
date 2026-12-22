@@ -6,8 +6,6 @@ import { budgets } from './budgets'
 import { FIXTURE } from './fixture-shape'
 import { median, report, withCpuThrottle } from './measure'
 
-const SLOWDOWN_MS = Number(process.env.FJADER_PERF_SLOWDOWN_MS_TREE ?? 0)
-
 const RUNS = 5
 
 test('tree: open, choose a row, move', async ({ page, context }) => {
@@ -33,13 +31,12 @@ test('tree: open, choose a row, move', async ({ page, context }) => {
 	)
 
 	const openSheet = () =>
-		app.evaluate(async (slow) => {
+		app.evaluate(async () => {
 			const button = [...document.querySelectorAll('button')].find(
 				(b) => b.textContent === 'Scenes',
 			)
 			if (!button) throw new Error('no Scenes button')
 			const start = performance.now()
-			while (performance.now() < start + slow) {}
 			button.click()
 			// Until the rows are in the DOM and laid out.
 			while (document.querySelectorAll('[role="treeitem"]').length === 0) {
@@ -48,7 +45,7 @@ test('tree: open, choose a row, move', async ({ page, context }) => {
 			}
 			await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
 			return performance.now() - start
-		}, SLOWDOWN_MS)
+		})
 	const closeSheet = async () => {
 		await app.getByRole('dialog', { name: 'Scenes' }).getByRole('button', { name: 'Close' }).click()
 		await expect(app.getByRole('dialog', { name: 'Scenes' })).toBeHidden()

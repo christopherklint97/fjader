@@ -6,8 +6,6 @@ import { budgets } from './budgets'
 import { FIXTURE } from './fixture-shape'
 import { median, report, withCpuThrottle } from './measure'
 
-const SLOWDOWN_MS = Number(process.env.FJADER_PERF_SLOWDOWN_MS ?? 0)
-
 const RUNS = 5
 
 test('navigation to the project open, fixture, 4x CPU slowdown', async ({ page, context }) => {
@@ -26,11 +24,6 @@ test('navigation to the project open, fixture, 4x CPU slowdown', async ({ page, 
 	for (let i = 0; i < RUNS; i++) {
 		const fresh = await context.newPage()
 		await withCpuThrottle(fresh, 4)
-		if (SLOWDOWN_MS > 0)
-			await fresh.addInitScript((ms) => {
-				const end = performance.now() + ms
-				while (performance.now() < end) {}
-			}, SLOWDOWN_MS)
 		// A query string of its own makes each run a full navigation.
 		await fresh.goto(`./?run=${i}#/p/${FIXTURE.projectId}`)
 		const mark = await fresh.waitForFunction(

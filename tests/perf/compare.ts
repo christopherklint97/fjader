@@ -46,7 +46,6 @@ function measure(side: Side, name: keyof typeof compared): number | null {
 		],
 		{
 			cwd: dir,
-			env: { ...process.env, ...(side === 'head' ? headEnv : {}) },
 			stdout: 'pipe',
 			stderr: 'pipe',
 		},
@@ -59,15 +58,6 @@ function measure(side: Side, name: keyof typeof compared): number | null {
 	}
 	return (JSON.parse(readFileSync(file, 'utf8')) as PerfResult).value
 }
-
-/** Extra environment for this build's runs only (FJADER_COMPARE_HEAD_ENV='A=1 B=2'): the lab's
- * artificial slowdown. */
-const headEnv = Object.fromEntries(
-	(process.env.FJADER_COMPARE_HEAD_ENV ?? '')
-		.split(/\s+/)
-		.filter(Boolean)
-		.map((pair) => pair.split('=') as [string, string]),
-)
 
 const names = Object.keys(compared) as (keyof typeof compared)[]
 const times: Record<Side, Record<string, number[]>> = { base: {}, head: {} }

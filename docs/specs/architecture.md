@@ -742,7 +742,9 @@ Rejected: Workbox precaching, whose install is per file and whose routing we wou
 - Each timing is the median of at least five runs, or a percentile over at least 300 samples for keystrokes. A failed measurement is run once more before the job fails.
 - Results are written as JSON, attached to the workflow run, and summarised in the job summary.
 
-The test compares against budgets, not against the previous run. Reason: budgets are what the product promises, and a stored baseline on shared CI machines produces noise. Rejected: a baseline-and-tolerance scheme.
+The test compares against budgets, not against the previous run. Reason: budgets are what the product promises, and a stored baseline on shared CI machines produces noise. Rejected: a stored baseline-and-tolerance scheme.
+
+One exception, for budgets within reach of the runner's speed (`compared` in `budgets.ts`, at present `open-project-to-stores` and `tree-open`). GitHub's arm64 runners come in two machine classes about two times apart: the same build measured open-project-to-stores at about 270 or 460 ms and tree-open at about 36 or 95 ms. A calibration workload timed in the same browser tracked the classes only roughly (2.1 times, against 1.7 and 2.6 times for the two paths), so scaling by it could not tell a 30% slowdown from the runner. Instead, CI builds the pull request's base commit in the same job, and `tests/perf/compare.ts` times each compared measure five times in turns, base then pull request, on the same runner. A measure fails when its median is more than 15% over the base's, or over 1.5 times its budget whatever the base measures; in the suite it is held only to that ceiling. On five runners, identical builds came out at ratios of 0.97 to 1.01, and the pull request with 30% added to each path at 1.24 to 1.32. A measure the base does not have yet is held to its budget.
 
 **Real devices.** Automated tests do not replace the phone checklists in the spike findings. Section 17 lists them.
 

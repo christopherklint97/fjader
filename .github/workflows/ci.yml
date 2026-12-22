@@ -68,48 +68,6 @@ jobs:
       - if: steps.plan.outputs.code == 'true'
         run: bun run test
 
-  # Lab only (removed before merge): tests/perf/compare.ts as is and with a slowdown, 5 runners.
-  compare-lab:
-    needs: check
-    if: needs.check.outputs.code == 'true'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        run: [1, 2, 3, 4, 5]
-    container:
-      image: mcr.microsoft.com/playwright:v1.66.1-noble
-      options: --ipc=host
-    env:
-      HOME: /root
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: base
-      - name: Install unzip and zstd
-        run: apt-get update -qq && apt-get install -y -qq unzip zstd > /dev/null
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-      - name: Bun cache directory
-        run: echo "BUN_INSTALL_CACHE_DIR=$GITHUB_WORKSPACE/.bun-cache" >> "$GITHUB_ENV"
-      - name: Restore Bun packages
-        uses: actions/cache/restore@v6
-        with:
-          path: .bun-cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-${{ runner.arch }}-
-      - run: bun install --frozen-lockfile && FJADER_BUILD_ID=head bun run build && bun run build:harness
-      - working-directory: base
-        run: bun install --frozen-lockfile && FJADER_BUILD_ID=base bun run build && bun run build:harness
-      - run: scripts/compare-lab.sh
-
   browser:
     needs: check
     if: needs.check.outputs.code == 'true'
