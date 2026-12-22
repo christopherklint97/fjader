@@ -146,7 +146,7 @@ function ExportDialog({ onClose }: { onClose: () => void }) {
 				) : null}
 				{phase ? <p role="status">{text}</p> : null}
 				<div className="fj-actions fj-actions--end">
-					<button type="button" className="fj-button" onClick={busy ? cancel : close}>
+					<button type="button" className="fj-button" onClick={close}>
 						{t('export.cancel')}
 					</button>
 					<button type="submit" className="fj-button fj-button--primary" disabled={busy}>

@@ -33,8 +33,10 @@ test('11, 13: the docx chunk loads only when the export starts, and the text is 
 	// 11: the paragraphs of the file, less what the export adds, are the manuscript's.
 	const added = new Set(['', '#', 'The Test Project', 'about 300,000 words'])
 	const body = (await docxParagraphs(download)).filter(
-		(text) => !added.has(text) && !/^Chapter \d+$/.test(text),
+		(text) => !added.has(text) && !/^\tabout /.test(text) && !/^Chapter \d+$/.test(text),
 	)
+	const known = new Set(expected)
+	expect(body.filter((text) => !known.has(text))).toEqual([])
 	expect(body.length).toBe(expected.length)
 	expect(body).toEqual(expected)
 })
