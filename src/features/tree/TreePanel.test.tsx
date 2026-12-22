@@ -28,7 +28,13 @@ beforeAll(async () => {
 	;({ TreePanel } = await import('./TreePanel'))
 })
 
-afterAll(() => {
+const roots: Root[] = []
+
+afterAll(async () => {
+	// Unmounting stops the panel's timers, which would otherwise fire without a DOM.
+	await act(async () => {
+		for (const root of roots) root.unmount()
+	})
 	delete globals.IS_REACT_ACT_ENVIRONMENT
 	removeTestDom()
 })
@@ -49,6 +55,7 @@ async function mount() {
 	let root!: Root
 	await act(async () => {
 		root = createRoot(host)
+		roots.push(root)
 		root.render(
 			<ProjectContext.Provider value={project}>
 				<TreePanel />
