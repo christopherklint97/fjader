@@ -136,6 +136,24 @@ test('typing, jumps and scrolling on the fixture', async ({ page }) => {
 	console.log(`jumps: ${jumps.map((ms) => Math.round(ms)).join(', ')}`)
 	report('editor-jump-max', Math.max(...jumps), budgets.jumpToScene.phone)
 
+	// Word targets (docs/specs/12-word-targets.md): counting a selection over the whole fixture,
+	// still at four times slowdown in Chromium.
+	const counts: { ms: number; words: number; total: number }[] = []
+	for (let i = 0; i < RUNS; i++) {
+		counts.push(await page.evaluate(() => window.editor.perf.selectionWords()))
+	}
+	expect(counts[0]?.words).toBe(counts[0]?.total)
+	console.log(`selection counts: ${counts.map((c) => c.ms.toFixed(2)).join(', ')}`)
+	report(
+		'targets-selection-words',
+		Math.max(...counts.map((c) => c.ms)),
+		budgets.selectionWords.phone,
+	)
+
+	// From here on the word-targets indicator is mounted, as on the project screen, with both
+	// targets set: the keystroke budgets hold with it (docs/specs/12-word-targets.md).
+	await page.evaluate(() => window.editor.mountTargets())
+
 	/** Types KEYS characters KEY_DELAY_MS apart in the middle of a scene; returns the latencies. */
 	const typeIn = async (sceneId: string, chars: number) => {
 		await page.evaluate(({ sceneId, offset }) => window.editor.perf.jump(sceneId, offset), {
@@ -143,11 +161,15 @@ test('typing, jumps and scrolling on the fixture', async ({ page }) => {
 			offset: Math.floor(chars / 2),
 		})
 		await page.waitForTimeout(500)
+		const before = await page.evaluate(() => window.editor.targetsText())
+		expect(before).toContain('today')
 		await page.evaluate(() => window.editor.perf.latencyStart())
 		await page.keyboard.type(TEXT, { delay: KEY_DELAY_MS })
 		await page.waitForTimeout(800)
 		const samples = await page.evaluate(() => window.editor.perf.latencyStop())
 		expect(await page.evaluate((id) => window.editor.text(id), sceneId)).toContain(TEXT)
+		// The indicator followed the typing.
+		expect(await page.evaluate(() => window.editor.targetsText())).not.toBe(before)
 		expect(samples.length).toBeGreaterThan(KEYS * 0.9)
 		return samples
 	}
@@ -166,6 +188,8 @@ test('typing, jumps and scrolling on the fixture', async ({ page }) => {
 	const typedBig = await typeIn(FIXTURE.bigSceneId, big)
 	report('editor-keystroke-10kw-p95', percentile(typedBig, 95), budgets.keystroke.p95.phone)
 	report('editor-keystroke-10kw-p99', percentile(typedBig, 99), budgets.keystroke.p99.phone)
+
+	await page.evaluate(() => window.editor.unmountTargets())
 
 	// Scrolling while scenes mount and unmount, at the phone setting: a slow scroll, a scripted
 	// fling and, in Chromium, real touch flicks. The tracked paragraph must not shift, no slot in the

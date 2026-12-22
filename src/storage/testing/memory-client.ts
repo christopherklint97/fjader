@@ -30,6 +30,7 @@ import type {
 	StorageEvent,
 	StoredDoc,
 } from '../protocol'
+import { localDay } from '../worker/env'
 
 /** A rejected request of the memory client: an Error that is also a StorageError. */
 export class MemoryStorageError extends Error implements StorageError {
@@ -120,7 +121,10 @@ export class MemoryStorageClient implements StorageClient {
 	private lockWaiting = false
 	private lockRelease: (() => void) | null = null
 	private changeCount = 0
-	/** The clock exportBackup reads; tests may replace it. */
+	/** daily_words: day to the manuscript total before the day's first compaction and after its
+	 * latest one, as compaction keeps it in the worker. */
+	private daily = new Map<string, { startWords: number; endWords: number }>()
+	/** The clock exportBackup and the daily counter read; tests may replace it. */
 	now: () => number = () => Date.now()
 
 	constructor(options: MemoryClientOptions = {}) {
@@ -254,12 +258,22 @@ export class MemoryStorageClient implements StorageClient {
 		scene.state = Y.mergeUpdates([scene.state, ...seqs.map((s) => scene.log.get(s) as Uint8Array)])
 		scene.seq = seqs[seqs.length - 1] as number
 		scene.log.clear()
+		const day = localDay(this.now())
+		const startWords = this.daily.get(day)?.startWords ?? this.manuscriptWords()
 		const stats = statsOfState(scene.state)
 		Object.assign(node, stats)
+		this.daily.set(day, { startWords, endWords: this.manuscriptWords() })
 		this.emit({ type: 'scene-stats', sceneId, ...stats })
 	}
 
 	// ------------------------------------------------------------ helpers
+
+	/** The stored word total of the manuscript (compact.ts, manuscriptWords). */
+	private manuscriptWords(): number {
+		let total = 0
+		for (const id of manuscriptOrder(this.nodes.values())) total += this.nodes.get(id)?.words ?? 0
+		return total
+	}
 
 	private count(method: Method): void {
 		this.calls.set(method, (this.calls.get(method) ?? 0) + 1)
@@ -616,9 +630,13 @@ export class MemoryStorageClient implements StorageClient {
 		if (Object.keys(rest).some((key) => key !== 'lastPosition')) this.changed()
 	}
 
-	async wordsToday(): Promise<never> {
+	async wordsToday(): Promise<{ day: string; startWords: number; endWords: number }> {
 		await this.enter('wordsToday')
-		throw new MemoryStorageError('not-implemented', 'wordsToday')
+		const day = localDay(this.now())
+		const row = this.daily.get(day)
+		if (row) return { day, ...row }
+		const total = this.manuscriptWords()
+		return { day, startWords: total, endWords: total }
 	}
 
 	// ------------------------------------------------------------ backup and diagnostics

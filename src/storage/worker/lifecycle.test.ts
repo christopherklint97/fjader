@@ -175,7 +175,6 @@ describe('open', () => {
 			['search', [{ text: 'x' }, 10]],
 			['searchScene', [{ text: 'x' }, scene.id]],
 			['allText', []],
-			['wordsToday', []],
 		]
 		for (const [method, args] of stubs) {
 			const error = await rejection(t.call(method, ...args))

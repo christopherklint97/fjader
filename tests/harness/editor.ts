@@ -20,6 +20,7 @@ import {
 	velocityOf,
 	watchScroll,
 } from './editor-perf'
+import { mountTargets, timeWholeSelection } from './targets'
 
 const host = document.getElementById('host') as HTMLElement
 
@@ -29,6 +30,7 @@ const events: EditorEvent[] = []
 let corrections: ReturnType<typeof countCorrections> | null = null
 let meter: LatencyMeter | null = null
 let watch: { stop(): ScrollResult } | null = null
+let unmountTargets: (() => void) | null = null
 
 const need = <T>(value: T | null, what: string): T => {
 	if (value === null) throw new Error(`no ${what}: call editor.open() first`)
@@ -103,6 +105,7 @@ const editor = {
 
 	/** Destroys the pane and closes the project, saving everything. */
 	async close() {
+		editor.unmountTargets()
 		pane?.destroy()
 		pane = null
 		await project?.close()
@@ -257,8 +260,23 @@ const editor = {
 		return { sceneId: slot?.dataset.sceneId ?? null, inView, focused }
 	},
 
+	/** Mounts the word-targets indicator with both targets set (docs/specs/12-word-targets.md). */
+	async mountTargets(targets = { targetWords: 1_000_000, targetDaily: 1000 }) {
+		unmountTargets?.()
+		unmountTargets = await mountTargets(need(project, 'project'), need(pane, 'pane'), targets)
+	},
+	unmountTargets() {
+		unmountTargets?.()
+		unmountTargets = null
+	},
+	/** The indicator's text, or null when it is not mounted. */
+	targetsText: (): string | null =>
+		document.querySelector('#targets .fj-targets__button')?.textContent ?? null,
+
 	/** Budget measurements (tests/perf/editor.perf.ts). */
 	perf: {
+		/** Counting a selection over the whole fixture (docs/specs/12-word-targets.md). */
+		selectionWords: () => timeWholeSelection(need(project, 'project')),
 		/** jumpTo with focus, timed to its promise: the frame with the caret has been produced. */
 		async jump(sceneId: string, offset = 0): Promise<number> {
 			const start = performance.now()

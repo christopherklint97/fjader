@@ -67,6 +67,13 @@ describe('MemoryStorageClient', () => {
 
 	test('stub handlers reject with not-implemented', async () => {
 		const { client } = await setup()
-		await expect(client.wordsToday()).rejects.toMatchObject({ code: 'not-implemented' })
+		await expect(client.allText()).rejects.toMatchObject({ code: 'not-implemented' })
+	})
+
+	test('wordsToday answers the stored total until a compaction writes the day', async () => {
+		const { client } = await setup()
+		const day = new Date(2026, 5, 2, 9).getTime()
+		client.now = () => day
+		await expect(client.wordsToday()).resolves.toMatchObject({ startWords: 0, endWords: 0 })
 	})
 })
