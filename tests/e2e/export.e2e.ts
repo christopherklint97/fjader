@@ -31,7 +31,7 @@ test('11, 13: the docx chunk loads only when the export starts, and the text is 
 	expect(download.suggestedFilename()).toBe('The Test Project.docx')
 
 	// 11: the paragraphs of the file, less what the export adds, are the manuscript's.
-	const added = new Set(['', '#', 'The Test Project', 'about 300,000 words'])
+	const added = new Set(['', '#', 'END', 'The Test Project', 'about 300,000 words'])
 	const body = (await docxParagraphs(download)).filter(
 		(text) => !added.has(text) && !/^\tabout /.test(text) && !/^Chapter \d+$/.test(text),
 	)
