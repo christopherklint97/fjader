@@ -304,7 +304,11 @@ export function createProjectStore(deps: ProjectStoreDeps): ProjectStore & { des
 				chars: event.chars,
 				blocks: event.blocks,
 			})
-			if (!scenes.liveStats(event.sceneId)) live.delete(event.sceneId)
+			// A loaded scene's live figures are recomputed now: a change made within the throttle
+			// interval would otherwise stay uncounted if the scene is unloaded before the interval
+			// ends, as closing it then stores nothing new and sends no further figures.
+			if (scenes.liveStats(event.sceneId)) refreshStats(event.sceneId)
+			else live.delete(event.sceneId)
 			notify()
 		} else if (event.type === 'restarted') {
 			meta = event.meta
