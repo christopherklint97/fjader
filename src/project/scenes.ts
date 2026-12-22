@@ -7,7 +7,13 @@ import * as Y from 'yjs'
 import { BODY, docFromYdoc, ydocFromStored } from '../model/convert'
 import type { FormatProfile } from '../model/profile'
 import type { SceneId, SceneStats } from '../model/types'
-import type { StorageClient, StorageErrorCode, StorageEvent, StoredDoc } from '../storage/protocol'
+import type {
+	StorageClient,
+	StorageErrorCode,
+	StorageEvent,
+	StoredDoc,
+	UpdateToStore,
+} from '../storage/protocol'
 import { fragmentStats, fragmentText } from './fragment-text'
 import type { EditOrigin, MountedScene, SaveProblem, SceneDoc, SceneStore } from './types'
 import type { ProjectUndo } from './undo'
@@ -67,6 +73,9 @@ export function createSceneStore({ storage, profile, undo }: SceneStoreDeps): Pr
 	/** Scenes dropped before a purge: a prefetch or load still in flight must not bring them back. */
 	const dropped = new Set<SceneId>()
 	let destroyed = false
+	/** While `together` runs: the updates made meanwhile, in order, sent when it ends. */
+	let batch: Map<Held, SceneId> | null = null
+	let batchDepth = 0
 
 	// ------------------------------------------------------------------ save state
 
@@ -158,8 +167,10 @@ export function createSceneStore({ storage, profile, undo }: SceneStoreDeps): Pr
 		const onUpdate = (update: Uint8Array, origin: unknown) => {
 			if (origin === 'load') return
 			const seq = entry.nextSeq++
-			entry.held.push({ seq, bytes: update })
-			storage.appendUpdate(sceneId, seq, update)
+			const held = { seq, bytes: update }
+			entry.held.push(held)
+			if (batch) batch.set(held, sceneId)
+			else storage.appendUpdate(sceneId, seq, update)
 			for (const listener of [...changeListeners]) listener(sceneId)
 			notify()
 		}
@@ -209,12 +220,19 @@ export function createSceneStore({ storage, profile, undo }: SceneStoreDeps): Pr
 				}
 				break
 			}
-			case 'restarted':
-				// Section 6.4 step 8: every update not yet durable, with its own number, in order.
+			case 'restarted': {
+				// Section 6.4 step 8: every update not yet durable, with its own number, in order;
+				// in one message, so that a change across scenes stays whole. Those of a change still
+				// being made are sent when it ends.
+				const resend: UpdateToStore[] = []
 				for (const [sceneId, entry] of loaded) {
-					for (const held of entry.held) storage.appendUpdate(sceneId, held.seq, held.bytes)
+					for (const held of entry.held) {
+						if (!batch?.has(held)) resend.push({ sceneId, seq: held.seq, bytes: held.bytes })
+					}
 				}
+				if (resend.length > 0) storage.appendUpdates(resend)
 				break
+			}
 			case 'stopped':
 				stopped = true
 				break
@@ -311,6 +329,29 @@ export function createSceneStore({ storage, profile, undo }: SceneStoreDeps): Pr
 				}, origin)
 			} finally {
 				store.release(sceneId)
+			}
+		},
+
+		async together(fn) {
+			batchDepth++
+			batch ??= new Map()
+			try {
+				return await fn()
+			} finally {
+				batchDepth--
+				if (batchDepth === 0) {
+					const updates = batch
+					batch = null
+					if (updates.size > 0 && !destroyed) {
+						storage.appendUpdates(
+							[...updates].map(([held, sceneId]) => ({
+								sceneId,
+								seq: held.seq,
+								bytes: held.bytes,
+							})),
+						)
+					}
+				}
 			}
 		},
 

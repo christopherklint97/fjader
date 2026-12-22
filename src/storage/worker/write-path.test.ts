@@ -286,6 +286,27 @@ describe('write path', () => {
 		expect(t.events.some((e) => e.type === 'discarded')).toBe(false)
 	})
 
+	test('appendUpdates: a change across scenes is queued in one step and committed in one transaction', async () => {
+		let batches = 0
+		const t = start({ ...FAST, batchMs: 0, onBatch: () => batches++ })
+		const { scene: a, doc } = await createProject(t)
+		const b = await addScene(t, a, 'scene-b')
+		const c = await addScene(t, b, 'scene-c')
+		const typists = [new Typist(a.id, doc), new Typist(b.id), new Typist(c.id)]
+		const before = batches
+		t.appendMany(
+			typists.flatMap((typist) => {
+				const u = typist.type('changed')
+				return [{ sceneId: typist.sceneId, seq: u.seq, bytes: u.bytes }]
+			}),
+		)
+		for (const scene of [a, b, c]) {
+			await t.until((e) => e.type === 'durable' && e.sceneId === scene.id && e.seq === 1)
+		}
+		expect(batches - before).toBe(1)
+		for (const scene of [a, b, c]) expect(await logCount(t, scene.id)).toBe(1)
+	})
+
 	test('SQLITE_FULL that rolls back the whole batch reports quota and stores no scene alone', async () => {
 		const t = start({ ...FAST, batchMs: 30 })
 		const { scene: a, doc } = await createProject(t)

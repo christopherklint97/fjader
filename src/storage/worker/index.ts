@@ -2,7 +2,7 @@
 // two database operations interleave, and the handler table. entry.ts connects it to the worker
 // scope; unit tests connect it to a test environment.
 import type { FromWorker, ToWorker } from '../messages'
-import type { StorageEvent } from '../protocol'
+import type { StorageEvent, UpdateToStore } from '../protocol'
 import { type Ctx, DEFAULT_OPTIONS, WithTransfer, type WorkerOptions } from './context'
 import type { WorkerEnv } from './env'
 import { failure, toStorageError } from './errors'
@@ -136,7 +136,13 @@ export function createWorker(
 						const current = session
 						if (!current) return
 						if (message.method === 'appendUpdate') appendUpdate(current, sceneId, seq, bytes)
-						else await closeDoc(current, sceneId)
+						else if (message.method === 'appendUpdates') {
+							// All in one step: no commit can come between them, so the next commit's
+							// transaction holds all of them.
+							for (const update of message.args[0] as UpdateToStore[]) {
+								appendUpdate(current, update.sceneId, update.seq, update.bytes)
+							}
+						} else await closeDoc(current, sceneId)
 					}).catch(() => {})
 					break
 				}

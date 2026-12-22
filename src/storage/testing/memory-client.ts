@@ -31,6 +31,7 @@ import type {
 	StorageErrorCode,
 	StorageEvent,
 	StoredDoc,
+	UpdateToStore,
 } from '../protocol'
 import { localDay } from '../worker/env'
 
@@ -104,6 +105,8 @@ function statsOfState(state: Uint8Array, updates: Iterable<Uint8Array> = []): Sc
 export class MemoryStorageClient implements StorageClient {
 	/** Every appendUpdate received, in order, including ones sent while closed. */
 	readonly sent: SentUpdate[] = []
+	/** The size of every appendUpdates received, in order. */
+	readonly batches: number[] = []
 	/** Every closeDoc received, in order. */
 	readonly closed: SceneId[] = []
 	/** Number of calls per method. */
@@ -531,6 +534,16 @@ export class MemoryStorageClient implements StorageClient {
 		this.sent.push(update)
 		if (this.projectId === null) return
 		this.queue.push(update)
+		this.scheduleCommit()
+	}
+
+	appendUpdates(updates: UpdateToStore[]): void {
+		this.count('appendUpdates')
+		this.batches.push(updates.length)
+		const copies = updates.map((u) => ({ sceneId: u.sceneId, seq: u.seq, bytes: u.bytes.slice() }))
+		this.sent.push(...copies)
+		if (this.projectId === null) return
+		this.queue.push(...copies)
 		this.scheduleCommit()
 	}
 
