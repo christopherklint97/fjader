@@ -13,9 +13,21 @@ export interface DialogProps {
 	className?: string
 	/** While true, Escape and the close button do nothing (a write that must not be cut off). */
 	locked?: boolean
+	/** Called after the dialog has closed, by any route, once focus has gone back to where it was.
+	 * Quick open goes somewhere from here, so that the focus it gives the editor is not taken
+	 * back by the dialog closing. */
+	onClosed?: () => void
 }
 
-export function Dialog({ open, onClose, title, children, className, locked }: DialogProps) {
+export function Dialog({
+	open,
+	onClose,
+	title,
+	children,
+	className,
+	locked,
+	onClosed,
+}: DialogProps) {
 	const ref = useRef<HTMLDialogElement>(null)
 	const returnFocusTo = useRef<HTMLElement | null>(null)
 	const titleId = useId()
@@ -53,6 +65,7 @@ export function Dialog({ open, onClose, title, children, className, locked }: Di
 				returnFocusTo.current?.focus()
 				returnFocusTo.current = null
 				if (open) onClose()
+				onClosed?.()
 			}}
 		>
 			<header className="fj-dialog__header">

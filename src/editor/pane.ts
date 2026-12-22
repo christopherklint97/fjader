@@ -438,6 +438,19 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 		}, REPORT_MS)
 	}
 
+	/** Sends a report that is waiting for its delay now. What reads the position next (a shortcut,
+	 * a button) must see the caret as it is, not as it was up to REPORT_MS ago. */
+	const flushReport = () => {
+		if (!reportTimer) return
+		clearTimeout(reportTimer)
+		reportTimer = null
+		const selection = selectionOf(caretSlot())
+		if (selection) navigator.report(paneId, selection.head)
+	}
+	const flushBeforeShortcut = (event: KeyboardEvent) => {
+		if (event.ctrlKey || event.metaKey || event.altKey) flushReport()
+	}
+
 	function onTransaction(scene: SceneView, tr: Transaction) {
 		if (scene.view.hasFocus()) caretScene = scene.sceneId
 		if (scene.sceneId !== caretScene) return
@@ -544,6 +557,7 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 		}
 	}
 	scroller.addEventListener('focusin', onFocusIn)
+	scroller.addEventListener('focusout', flushReport)
 	scroller.addEventListener('focusout', onFocusOut)
 
 	// Undo and redo when focus is on the page or in this pane but not in a text field (after a
@@ -561,6 +575,9 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 	}
 	const win = doc.defaultView
 	win?.addEventListener('keydown', onWindowKey)
+	// Capture phase: before a shortcut's handler or a button's click reads navigator.current().
+	doc.addEventListener('keydown', flushBeforeShortcut, true)
+	doc.addEventListener('pointerdown', flushReport, true)
 
 	const resizeObserver = new ResizeObserver(() => {
 		if (destroyed) return
@@ -715,6 +732,9 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 			stopKeyboard()
 			resizeObserver.disconnect()
 			win?.removeEventListener('keydown', onWindowKey)
+			doc.removeEventListener('keydown', flushBeforeShortcut, true)
+			doc.removeEventListener('pointerdown', flushReport, true)
+			scroller.removeEventListener('focusout', flushReport)
 			for (const slot of slotById.values()) {
 				unmount(slot)
 				slot.removed = true
