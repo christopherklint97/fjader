@@ -71,7 +71,7 @@ test('tree: open, choose a row, move', async ({ page, context }) => {
 				const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 				list.scrollTop = 0
 				await frame()
-				while (!document.querySelector(`[data-node-id="${chapterId}"]`)) {
+				while (!list.querySelector(`[data-node-id="${chapterId}"]`)) {
 					if (list.scrollTop + list.clientHeight >= list.scrollHeight) {
 						throw new Error(`no row for ${chapterId}`)
 					}
@@ -79,12 +79,16 @@ test('tree: open, choose a row, move', async ({ page, context }) => {
 					await frame()
 					await frame()
 				}
-				const twist = document.querySelector(
-					`[data-node-id="${chapterId}"] .fj-tree__twist`,
-				) as HTMLElement
-				if (document.querySelector(`[data-node-id="${sceneId}"]`) === null) twist.click()
-				await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-				const row = document.querySelector(`[data-node-id="${sceneId}"]`) as HTMLElement
+				// To the top of the view, so that what it holds is drawn once it is expanded.
+				const chapterRow = () => list.querySelector(`[data-node-id="${chapterId}"]`)
+				chapterRow()?.scrollIntoView({ block: 'start' })
+				await frame()
+				await frame()
+				const sceneRow = () => list.querySelector<HTMLElement>(`[data-node-id="${sceneId}"]`)
+				if (!sceneRow()) chapterRow()?.querySelector<HTMLElement>('.fj-tree__twist')?.click()
+				for (let tries = 0; !sceneRow() && tries < 60; tries++) await frame()
+				const row = sceneRow()
+				if (!row) throw new Error(`no row for ${sceneId}`)
 				performance.clearMarks('fjader:tree-goto')
 				const stamp = performance.now()
 				row.click()
@@ -122,7 +126,7 @@ test('tree: open, choose a row, move', async ({ page, context }) => {
 			const list = document.querySelector('[role="tree"]') as HTMLElement
 			list.scrollTop = 0
 			await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
-			const row = document.querySelector(`[data-node-id="${id}"]`) as HTMLElement
+			const row = list.querySelector(`[data-node-id="${id}"]`) as HTMLElement
 			row.focus()
 			const before = [...document.querySelectorAll('[role="treeitem"]')].map(
 				(e) => (e as HTMLElement).dataset.nodeId,
