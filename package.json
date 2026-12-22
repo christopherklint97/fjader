@@ -24,6 +24,8 @@
 		"@sqlite.org/sqlite-wasm": "3.54.1-build1",
 		"docx": "9.19.0",
 		"fractional-indexing": "4.0.0",
+		"mammoth": "1.13.1",
+		"marked": "18.4.2",
 		"prosemirror-commands": "1.7.2",
 		"prosemirror-keymap": "1.2.3",
 		"prosemirror-model": "1.25.13",

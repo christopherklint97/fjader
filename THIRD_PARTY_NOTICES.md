@@ -28,6 +28,8 @@ The production build bundles these npm packages (the runtime dependencies in `pa
 | fractional-indexing | CC0-1.0 | dedicated to the public domain by its author |
 | @sqlite.org/sqlite-wasm (the SQLite library compiled to WebAssembly, with its JavaScript API) | SQLite: public domain; the npm packaging: Apache-2.0 | SQLite is dedicated to the public domain by its authors; the packaging is by the SQLite project and Thomas Steiner |
 | docx, fflate, nanoid (loaded on demand, by the export worker) | MIT | Copyright (c) 2016 Dolan (docx); Copyright (c) 2026 Arjun Barrett (fflate); Copyright 2017 Andrey Sitnik (nanoid) |
+| mammoth (its prebuilt browser bundle, loaded on demand by the import), with the packages bundled in it: underscore, JSZip, pako, bluebird, @xmldom/xmldom, xmlbuilder, lop, dingbat-to-unicode, option, and their small dependencies | BSD-2-Clause (mammoth, lop, dingbat-to-unicode, option); MIT (the others; JSZip under its MIT option; pako under MIT and Zlib) | Copyright (c) 2013, Michael Williamson (mammoth, lop, dingbat-to-unicode); Copyright (c) 2009-2022 Jeremy Ashkenas, Julian Gonggrijp, and DocumentCloud and Investigative Reporters & Editors (underscore); Copyright (c) 2009-2016 Stuart Knightley, David Duponchel, Franz Buchinger, António Afonso (JSZip); Copyright (C) 2014-2017 by Vitaly Puzrin and Andrei Tuputcyn (pako); see each package's licence file for the others |
+| marked (loaded on demand by the import) | MIT | Copyright (c) 2018+, MarkedJS; Copyright (c) 2011-2018, Christopher Jeffrey |
 
 The MIT licence text below applies to every MIT package in this table, with the copyright lines given here.
 

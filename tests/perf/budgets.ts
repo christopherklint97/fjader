@@ -78,6 +78,13 @@ export const budgets = {
 		/** Longest main-thread task during the export or the restore. */
 		longestTask: same(100),
 	},
+	/** Import a 300,000-word DOCX, from choosing the file to the preview shown, in Chromium at four
+	 * times CPU slowdown (docs/specs/15-import.md; not in the plan). */
+	importPreview: same(20_000),
+	/** From "Create project" to the project open (the editor's caret is package 05's). */
+	importCreate: same(5000),
+	/** Recomputing the preview after removing a boundary. */
+	importRecompute: same(200),
 	/** Typing lost if the app is killed. */
 	typingLost: same(1000),
 } as const satisfies Record<string, Budget | Record<string, Budget>>

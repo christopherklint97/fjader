@@ -7,6 +7,7 @@ import { BackupMenuItems } from '../features/backup/BackupMenuItems'
 import { BackupReminder } from '../features/backup/BackupReminder'
 import { ExportMenuItem } from '../features/export/ExportMenuItem'
 import { FindBar } from '../features/find/FindBar'
+import { ImportMenuItem } from '../features/import/ImportMenuItem'
 import { NavigationControls } from '../features/navigation/NavigationControls'
 import { SearchPanel } from '../features/search/SearchPanel'
 import { SnapshotsPanel } from '../features/snapshots/SnapshotsPanel'
@@ -193,6 +194,7 @@ function OpenProject() {
 					buttonClassName="fj-button fj-button--icon"
 				>
 					<ExportMenuItem />
+					<ImportMenuItem />
 					<BackupMenuItems />
 					<MenuItem
 						onSelect={() => {
