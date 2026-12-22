@@ -22,6 +22,9 @@ const TargetsDialog = lazy(() => loadDialog().then((m) => ({ default: m.TargetsD
 const DAY_CHECK_MS = 60_000
 /** How long an announcement stays in the live region. */
 const ANNOUNCE_MS = 7000
+/** Targets are checked for an announcement once the counts have been still this long: a split or
+ * a merge briefly counts the moved text twice, which must not announce a target. */
+const SETTLE_MS = 1500
 
 export function TargetsIndicator() {
 	const project = useProject()
@@ -48,9 +51,15 @@ function useTodayRow(storage: Stores['storage'], needed: boolean, total: number)
 		tracker.current = created
 		const stop = created.subscribe(() => setRow(created.row()))
 		const timer = setInterval(() => created.check(), DAY_CHECK_MS)
+		// Waking a device that slept past midnight: the new day at once, not at the next minute.
+		const onVisible = () => {
+			if (document.visibilityState === 'visible') created.check()
+		}
+		document.addEventListener('visibilitychange', onVisible)
 		return () => {
 			stop()
 			clearInterval(timer)
+			document.removeEventListener('visibilitychange', onVisible)
 			created.destroy()
 			tracker.current = null
 			setRow(null)
@@ -93,18 +102,25 @@ export function TargetsView({ project, pane }: { project: Stores; pane: EditorPa
 	const [announcement, setAnnouncement] = useState('')
 	const announcer = useRef(createAnnouncer())
 	useEffect(() => {
-		const message = announcer.current.next({
-			total,
-			targetWords,
-			today,
-			targetDaily,
-			day: row?.day ?? null,
-		})
-		if (!message) return
-		setAnnouncement(message)
-		const timer = setTimeout(() => setAnnouncement(''), ANNOUNCE_MS)
+		const timer = setTimeout(() => {
+			const message = announcer.current.next({
+				total,
+				targetWords,
+				today,
+				targetDaily,
+				day: row?.day ?? null,
+			})
+			if (message) setAnnouncement(message)
+		}, SETTLE_MS)
 		return () => clearTimeout(timer)
 	}, [total, targetWords, today, targetDaily, row])
+	// Cleared on its own clock, so that a later change cannot leave it in the region, where the
+	// next day's same text would not be read.
+	useEffect(() => {
+		if (announcement === '') return
+		const timer = setTimeout(() => setAnnouncement(''), ANNOUNCE_MS)
+		return () => clearTimeout(timer)
+	}, [announcement])
 
 	const openDialog = () => {
 		setUsed(true)
@@ -112,9 +128,12 @@ export function TargetsView({ project, pane }: { project: Stores; pane: EditorPa
 	}
 
 	let main: string
-	if (selected !== null) main = selectedText(selected)
+	// On a phone the selection shows as a highlighted number, as narrow as the total it replaces,
+	// so that the top bar does not grow a row while selecting; the words are read out.
+	if (selected !== null) main = narrow ? formatCount(selected) : selectedText(selected)
 	else if (narrow || targetWords === null) main = narrow ? formatCount(total) : wordsText(total)
 	else main = t('targets.progress', { count: formatCount(total), target: formatCount(targetWords) })
+	const phoneSelection = narrow && selected !== null
 	const showToday = !narrow && selected === null && targetDaily !== null && today !== null
 	const manuscriptReached = targetWords !== null && total >= targetWords
 	const dailyReached = targetDaily !== null && today !== null && today >= targetDaily
@@ -131,7 +150,13 @@ export function TargetsView({ project, pane }: { project: Stores; pane: EditorPa
 				onFocus={() => void loadDialog()}
 			>
 				<span className="fj-targets__hidden">{t('targets.title')}: </span>
-				<span className="fj-targets__count">
+				{phoneSelection ? (
+					<span className="fj-targets__hidden">{selectedText(selected)}</span>
+				) : null}
+				<span
+					className={`fj-targets__count${phoneSelection ? ' fj-targets__count--selection' : ''}`}
+					aria-hidden={phoneSelection ? 'true' : undefined}
+				>
 					{main}
 					{selected === null && manuscriptReached ? (
 						<span className="fj-targets__check" aria-hidden="true">

@@ -43,8 +43,10 @@ export function createTodayTracker(deps: {
 			(answer) => {
 				if (destroyed || asking !== day) return
 				asking = null
-				// Storage reads the clock itself; across midnight its day may be the newer one.
-				if (current && answer.day < current.day) return
+				// Storage reads the clock itself: across midnight its answer can be for another day
+				// than the device's now. Only an answer for the current local day is kept; one for a
+				// day the clock has moved back to (flying west, a corrected clock) is.
+				if (answer.day !== localDay(now())) return
 				current = { day: answer.day, startWords: answer.startWords }
 				for (const listener of listeners) listener()
 			},

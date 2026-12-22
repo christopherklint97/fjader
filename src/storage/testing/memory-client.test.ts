@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test'
+import { stateFromDoc } from '../../model/convert'
+import { prose } from '../../model/prose'
 import type { StorageEvent } from '../protocol'
 import { openMemoryProject } from './memory-client'
 
@@ -74,6 +76,25 @@ describe('MemoryStorageClient', () => {
 		const { client } = await setup()
 		const day = new Date(2026, 5, 2, 9).getTime()
 		client.now = () => day
+		await expect(client.wordsToday()).resolves.toMatchObject({ startWords: 0, endWords: 0 })
+	})
+
+	test("a tree change as the day's first change starts the day before it", async () => {
+		const { client } = await setup()
+		client.now = () => new Date(2026, 5, 2, 9).getTime()
+		const { schema } = prose
+		const doc = schema.node('doc', null, [schema.node('paragraph', null, [schema.text('a b c')])])
+		const [first] = await client.loadTree()
+		await client.createNodes([
+			{
+				...(first as NonNullable<typeof first>),
+				id: 'second',
+				ord: 'b0',
+				state: stateFromDoc(doc),
+			},
+		])
+		await expect(client.wordsToday()).resolves.toMatchObject({ startWords: 0, endWords: 3 })
+		await client.trashNode('second')
 		await expect(client.wordsToday()).resolves.toMatchObject({ startWords: 0, endWords: 0 })
 	})
 })

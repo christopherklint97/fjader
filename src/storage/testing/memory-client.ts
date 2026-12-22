@@ -258,15 +258,21 @@ export class MemoryStorageClient implements StorageClient {
 		scene.state = Y.mergeUpdates([scene.state, ...seqs.map((s) => scene.log.get(s) as Uint8Array)])
 		scene.seq = seqs[seqs.length - 1] as number
 		scene.log.clear()
-		const day = localDay(this.now())
-		const startWords = this.daily.get(day)?.startWords ?? this.manuscriptWords()
 		const stats = statsOfState(scene.state)
-		Object.assign(node, stats)
-		this.daily.set(day, { startWords, endWords: this.manuscriptWords() })
+		this.counted(() => Object.assign(node, stats))
 		this.emit({ type: 'scene-stats', sceneId, ...stats })
 	}
 
 	// ------------------------------------------------------------ helpers
+
+	/** As the worker's countedChange (compact.ts): today's row starts before the day's first
+	 * change, and its end follows every change. */
+	private counted(change: () => void): void {
+		const day = localDay(this.now())
+		const row = this.daily.get(day) ?? { startWords: this.manuscriptWords(), endWords: 0 }
+		change()
+		this.daily.set(day, { startWords: row.startWords, endWords: this.manuscriptWords() })
+	}
 
 	/** The stored word total of the manuscript (compact.ts, manuscriptWords). */
 	private manuscriptWords(): number {
@@ -411,7 +417,7 @@ export class MemoryStorageClient implements StorageClient {
 		return this.rows()
 	}
 
-	async createNodes(nodes: NewNode[]): Promise<void> {
+	async createNodes(nodes: NewNode[], options: { asDayStart?: boolean } = {}): Promise<void> {
 		await this.enter('createNodes')
 		for (const node of nodes) {
 			if (this.nodes.has(node.id)) throw new MemoryStorageError('invalid', `node ${node.id} exists`)
@@ -421,15 +427,22 @@ export class MemoryStorageClient implements StorageClient {
 				}
 			}
 		}
-		for (const { state, ...row } of nodes) {
-			const stored = clone(row)
-			this.nodes.set(row.id, stored)
-			if (row.kind === 'scene') {
-				const initial = state ?? emptySceneState(prose)
-				this.docs.set(row.id, { state: initial, seq: 0, log: new Map() })
-				Object.assign(stored, statsOfState(initial))
+		const insert = () => {
+			for (const { state, ...row } of nodes) {
+				const stored = clone(row)
+				this.nodes.set(row.id, stored)
+				if (row.kind === 'scene') {
+					const initial = state ?? emptySceneState(prose)
+					this.docs.set(row.id, { state: initial, seq: 0, log: new Map() })
+					Object.assign(stored, statsOfState(initial))
+				}
 			}
 		}
+		if (options.asDayStart === true) {
+			insert()
+			const total = this.manuscriptWords()
+			this.daily.set(localDay(this.now()), { startWords: total, endWords: total })
+		} else this.counted(insert)
 		this.changed()
 	}
 
@@ -449,27 +462,38 @@ export class MemoryStorageClient implements StorageClient {
 				throw new MemoryStorageError('invalid', 'a folder cannot move into itself')
 			}
 		}
-		node.parentId = parentId
-		node.ord = ord
-		node.updatedAt = Date.now()
+		this.counted(() => {
+			node.parentId = parentId
+			node.ord = ord
+			node.updatedAt = Date.now()
+		})
 		this.changed()
 	}
 
 	async trashNode(id: NodeId): Promise<void> {
 		await this.enter('trashNode')
-		this.node(id).trashedAt = Date.now()
+		this.counted(() => {
+			this.node(id).trashedAt = Date.now()
+		})
 		this.changed()
 	}
 
 	async restoreNode(id: NodeId): Promise<void> {
 		await this.enter('restoreNode')
-		this.node(id).trashedAt = null
+		this.counted(() => {
+			this.node(id).trashedAt = null
+		})
 		this.changed()
 	}
 
 	async purgeNodes(ids: NodeId[]): Promise<void> {
 		await this.enter('purgeNodes')
 		this.commit()
+		this.counted(() => this.purge(ids))
+		this.changed()
+	}
+
+	private purge(ids: NodeId[]): void {
 		for (const id of this.descendants(ids)) {
 			this.nodes.delete(id)
 			this.docs.delete(id)
@@ -480,7 +504,6 @@ export class MemoryStorageClient implements StorageClient {
 				if (mark.sceneId === id) this.bookmarks.delete(key)
 			}
 		}
-		this.changed()
 	}
 
 	// ------------------------------------------------------------ documents

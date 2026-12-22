@@ -3,6 +3,7 @@ import { docFromYdoc, emptySceneState, ydocFromStored } from '../../../model/con
 import { plainText, statsOf } from '../../../model/text'
 import type { NodeId, NodePatch, NodeRow, NodeStatus } from '../../../model/types'
 import type { NewNode } from '../../protocol'
+import { countedChange, setDayStart } from '../compact'
 import type { Ctx } from '../context'
 import { type Db, num, type SqlValue } from '../db'
 import { failure } from '../errors'
@@ -176,12 +177,21 @@ export const treeHandlers = {
 		return (await ctx.db.all(`SELECT ${COLUMNS} FROM node`)).map(rowToNode)
 	},
 
-	async createNodes(ctx: Ctx, nodes: NewNode[]): Promise<void> {
+	/** With `asDayStart`, the nodes are a new project's content (an import): today starts with
+	 * them in, so they are not counted as written today. */
+	async createNodes(
+		ctx: Ctx,
+		nodes: NewNode[],
+		options: { asDayStart?: boolean } = {},
+	): Promise<void> {
 		if (!Array.isArray(nodes)) throw failure('invalid', 'nodes is not an array')
 		for (const node of nodes) checkNewNode(node)
 		if (nodes.length === 0) return
 		await ctx.db.transaction(async () => {
-			await insertNodes(ctx, nodes)
+			if (options?.asDayStart === true) {
+				await insertNodes(ctx, nodes)
+				await setDayStart(ctx.db, ctx.env.now())
+			} else await countedChange(ctx, () => insertNodes(ctx, nodes))
 			await ctx.markChanged()
 		})
 	},
@@ -236,12 +246,14 @@ export const treeHandlers = {
 				const row = await db.all('SELECT parent_id FROM node WHERE id = ?', [at])
 				at = row[0]?.[0] === null || row[0]?.[0] === undefined ? null : String(row[0][0])
 			}
-			await db.run('UPDATE node SET parent_id = ?, ord = ?, updated_at = ? WHERE id = ?', [
-				parentId,
-				ord,
-				ctx.env.now(),
-				id,
-			])
+			await countedChange(ctx, () =>
+				db.run('UPDATE node SET parent_id = ?, ord = ?, updated_at = ? WHERE id = ?', [
+					parentId,
+					ord,
+					ctx.env.now(),
+					id,
+				]),
+			)
 			await ctx.markChanged()
 		})
 	},
@@ -249,7 +261,9 @@ export const treeHandlers = {
 	async trashNode(ctx: Ctx, id: NodeId): Promise<void> {
 		await ctx.db.transaction(async () => {
 			await requireNode(ctx.db, id)
-			await ctx.db.run('UPDATE node SET trashed_at = ? WHERE id = ?', [ctx.env.now(), id])
+			await countedChange(ctx, () =>
+				ctx.db.run('UPDATE node SET trashed_at = ? WHERE id = ?', [ctx.env.now(), id]),
+			)
 			await ctx.markChanged()
 		})
 	},
@@ -257,7 +271,9 @@ export const treeHandlers = {
 	async restoreNode(ctx: Ctx, id: NodeId): Promise<void> {
 		await ctx.db.transaction(async () => {
 			await requireNode(ctx.db, id)
-			await ctx.db.run('UPDATE node SET trashed_at = NULL WHERE id = ?', [id])
+			await countedChange(ctx, () =>
+				ctx.db.run('UPDATE node SET trashed_at = NULL WHERE id = ?', [id]),
+			)
 			await ctx.markChanged()
 		})
 	},
@@ -276,7 +292,9 @@ export const treeHandlers = {
 		}
 		if (ids.length === 0) return
 		await ctx.db.transaction(async () => {
-			for (const id of ids) await ctx.db.run('DELETE FROM node WHERE id = ?', [id])
+			await countedChange(ctx, async () => {
+				for (const id of ids) await ctx.db.run('DELETE FROM node WHERE id = ?', [id])
+			})
 			await ctx.markChanged()
 		})
 		for (const id of ids) ctx.queue.closed(id)

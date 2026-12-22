@@ -180,7 +180,7 @@ export async function createFromOutline(
 		const empty = project.store.manuscript()[0]
 		const nodes = await buildNodes(outline, { ...options, after: lastTopLevel(project) })
 		options.signal?.throwIfAborted()
-		await project.store.importNodes(nodes)
+		await project.store.importNodes(nodes, { asDayStart: true })
 		if (empty) await project.store.purge([empty])
 		await project.close()
 	} catch (error) {

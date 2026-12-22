@@ -45,7 +45,7 @@ export interface StorageClient {
 
 	// tree
 	loadTree(): Promise<NodeRow[]> // live and trashed nodes
-	createNodes(nodes: NewNode[]): Promise<void> // one transaction
+	createNodes(nodes: NewNode[], options?: { asDayStart?: boolean }): Promise<void> // one transaction; asDayStart: a new project's imported content, not written today
 	updateNode(id: NodeId, patch: NodePatch): Promise<void> // title, synopsis, status, labels
 	moveNode(id: NodeId, parentId: NodeId | null, ord: string): Promise<void>
 	trashNode(id: NodeId): Promise<void>

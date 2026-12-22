@@ -105,3 +105,11 @@
 		transition: none;
 	}
 }
+
+/* A selection on a phone: the count alone, marked as a selection (the words are read out). */
+.fj-targets__count--selection {
+	padding: 0 var(--space-1);
+	border-radius: var(--radius-1);
+	outline: 1px solid var(--color-accent);
+	background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+}

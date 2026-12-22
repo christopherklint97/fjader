@@ -189,4 +189,28 @@ test.describe('phone', () => {
 		)
 		expect(overflow).toBeLessThanOrEqual(0)
 	})
+
+	for (const width of [375, 390]) {
+		test(`a selection at ${width} px shows the highlighted count, read out as words selected, without growing the top bar`, async ({
+			page,
+		}) => {
+			await page.setViewportSize({ width, height: 844 })
+			await importBook(page)
+			await setTargets(page, { words: '1000', daily: '500' })
+			const bar = page.locator('.fj-topbar')
+			const height = await bar.evaluate((el) => el.getBoundingClientRect().height)
+			// A DOM selection over the 25-word paragraph, as a long press then handle drag leaves it.
+			await paragraph(page, 1).evaluate((p) => {
+				const range = document.createRange()
+				range.selectNodeContents(p)
+				const selection = getSelection()
+				selection?.removeAllRanges()
+				selection?.addRange(range)
+			})
+			await expect(indicator(page)).toHaveAccessibleName('Word targets: 25 words selected')
+			await expect(page.locator('.fj-targets__count--selection')).toHaveText('25')
+			expect(await bar.evaluate((el) => el.getBoundingClientRect().height)).toBe(height)
+			await expectNoA11yViolations(page)
+		})
+	}
 })

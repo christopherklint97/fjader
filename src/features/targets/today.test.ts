@@ -86,21 +86,42 @@ describe('createTodayTracker', () => {
 		await project.close()
 	})
 
-	test('an answer for an earlier day does not replace a newer row', async () => {
+	test('the date moving back: the earlier day is kept, and storage is asked once', async () => {
 		let clock = day2
-		const answers = [localDay(day2), localDay(day1)]
+		let asked = 0
 		const tracker = createTodayTracker({
 			storage: {
-				wordsToday: async () => ({ day: answers.shift() as string, startWords: 1, endWords: 1 }),
+				wordsToday: async () => {
+					asked++
+					return { day: localDay(clock), startWords: asked, endWords: asked }
+				},
 			},
 			now: () => clock,
 		})
 		await settle()
-		expect(tracker.row()?.day).toBe(localDay(day2))
-		clock = day2 + 24 * 3600_000
+		expect(tracker.row()).toEqual({ day: localDay(day2), startWords: 1 })
+		clock = day1
+		for (let i = 0; i < 20; i++) {
+			tracker.check()
+			await settle()
+		}
+		expect(tracker.row()).toEqual({ day: localDay(day1), startWords: 2 })
+		expect(asked).toBe(2)
+		tracker.destroy()
+	})
+
+	test('an answer for another day than the current one (a midnight race) is not kept', async () => {
+		let clock = day2
+		const tracker = createTodayTracker({
+			storage: { wordsToday: async () => ({ day: localDay(day1), startWords: 1, endWords: 1 }) },
+			now: () => clock,
+		})
+		await settle()
+		expect(tracker.row()).toBeNull()
+		clock = day1
 		tracker.check()
 		await settle()
-		expect(tracker.row()?.day).toBe(localDay(day2))
+		expect(tracker.row()?.day).toBe(localDay(day1))
 		tracker.destroy()
 	})
 })
