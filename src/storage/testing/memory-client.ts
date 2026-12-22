@@ -9,6 +9,7 @@ import * as Y from 'yjs'
 import { docFromYdoc, emptySceneState } from '../../model/convert'
 import { prose } from '../../model/prose'
 import { statsOf } from '../../model/text'
+import { manuscriptOrder } from '../../model/tree'
 import type {
 	NodeId,
 	NodePatch,
@@ -574,7 +575,17 @@ export class MemoryStorageClient implements StorageClient {
 
 	async listBookmarks(): Promise<Bookmark[]> {
 		await this.enter('listBookmarks')
-		return [...this.bookmarks.values()].map(clone)
+		// Live scenes only, in manuscript order, then by offset (as the worker lists them).
+		const order = new Map(manuscriptOrder(this.nodes.values()).map((id, i) => [id, i]))
+		return [...this.bookmarks.values()]
+			.filter((b) => order.has(b.sceneId))
+			.sort(
+				(a, b) =>
+					(order.get(a.sceneId) ?? 0) - (order.get(b.sceneId) ?? 0) ||
+					a.offset - b.offset ||
+					a.createdAt - b.createdAt,
+			)
+			.map(clone)
 	}
 
 	async putBookmark(b: Bookmark): Promise<void> {

@@ -1,0 +1,155 @@
+/* Back, forward, quick open and bookmarks (features/navigation). */
+.fj-nav__button {
+	flex: none;
+}
+
+/* Four buttons share a phone's top bar with the title: smaller targets, no gaps. */
+@media (max-width: 719.98px) {
+	.fj-nav__button {
+		min-width: 2.25rem;
+		padding-inline: 0;
+	}
+}
+
+/* Quick open: a field at the top of the screen, so that results stay above the keyboard. */
+.fj-quickopen {
+	width: min(36rem, calc(100vw - 2 * var(--space-4)));
+	margin-block: var(--space-6) auto;
+}
+
+.fj-quickopen .fj-dialog__body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	padding: var(--space-3);
+}
+
+.fj-quickopen__field {
+	width: 100%;
+}
+
+.fj-quickopen__heading,
+.fj-quickopen__none {
+	margin: 0;
+	padding-inline: var(--space-2);
+	color: var(--color-text-muted);
+	font-size: var(--font-size-1);
+}
+
+.fj-quickopen__list {
+	max-height: min(24rem, 50dvh);
+	margin: 0;
+	padding: 0;
+	overflow-y: auto;
+	list-style: none;
+}
+
+.fj-quickopen__list[hidden] {
+	display: none;
+}
+
+.fj-quickopen__option {
+	display: flex;
+	flex-direction: column;
+	min-height: var(--target-min);
+	padding: var(--space-2) var(--space-3);
+	border-radius: var(--radius-1);
+	cursor: pointer;
+}
+
+.fj-quickopen__option[aria-selected="true"] {
+	background: var(--color-hover);
+	outline: 2px solid var(--color-accent);
+	outline-offset: -2px;
+}
+
+.fj-quickopen__title {
+	overflow-wrap: anywhere;
+}
+
+.fj-quickopen__meta {
+	color: var(--color-text-muted);
+	font-size: var(--font-size-1);
+	overflow-wrap: anywhere;
+}
+
+@media (max-width: 719.98px) {
+	.fj-quickopen {
+		width: 100%;
+		max-width: 100%;
+		margin-block: 0 auto;
+		border-top: 0;
+		border-radius: 0 0 var(--radius-2) var(--radius-2);
+	}
+
+	.fj-quickopen__list {
+		max-height: 40dvh;
+	}
+}
+
+/* The bookmarks menu. */
+.fj-bm {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1);
+	min-width: min(20rem, calc(100vw - 2rem));
+}
+
+.fj-bm__none {
+	margin: 0;
+	padding: var(--space-2) var(--space-4);
+	color: var(--color-text-muted);
+}
+
+.fj-bm__list {
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	padding: 0;
+	max-height: 50dvh;
+	overflow-y: auto;
+	list-style: none;
+}
+
+.fj-bm__row {
+	display: flex;
+	align-items: center;
+	gap: var(--space-1);
+}
+
+.fj-bm__go {
+	flex: 1 1 auto;
+	flex-direction: column;
+	align-items: flex-start;
+	justify-content: center;
+	min-width: 0;
+}
+
+.fj-bm__name,
+.fj-bm__meta {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.fj-bm__meta {
+	color: var(--color-text-muted);
+	font-size: var(--font-size-1);
+}
+
+.fj-bm__act {
+	flex: none;
+}
+
+.fj-bm__edit {
+	display: flex;
+	flex: 1 1 auto;
+	gap: var(--space-2);
+	padding: var(--space-1);
+}
+
+.fj-bm__edit .fj-input {
+	flex: 1 1 auto;
+	min-width: 0;
+}

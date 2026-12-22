@@ -175,9 +175,6 @@ describe('open', () => {
 			['search', [{ text: 'x' }, 10]],
 			['searchScene', [{ text: 'x' }, scene.id]],
 			['allText', []],
-			['listBookmarks', []],
-			['putBookmark', [{}]],
-			['deleteBookmark', ['b']],
 			['wordsToday', []],
 		]
 		for (const [method, args] of stubs) {

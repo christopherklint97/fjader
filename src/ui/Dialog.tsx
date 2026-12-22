@@ -13,9 +13,20 @@ export interface DialogProps {
 	className?: string
 	/** While true, Escape and the close button do nothing (a write that must not be cut off). */
 	locked?: boolean
+	/** Whether focus goes back to where it was when the dialog closes (true). A dialog that
+	 * closes to move focus somewhere else sets this false, so that it is not taken back. */
+	returnFocus?: boolean
 }
 
-export function Dialog({ open, onClose, title, children, className, locked }: DialogProps) {
+export function Dialog({
+	open,
+	onClose,
+	title,
+	children,
+	className,
+	locked,
+	returnFocus = true,
+}: DialogProps) {
 	const ref = useRef<HTMLDialogElement>(null)
 	const returnFocusTo = useRef<HTMLElement | null>(null)
 	const titleId = useId()
@@ -35,8 +46,16 @@ export function Dialog({ open, onClose, title, children, className, locked }: Di
 		}
 	}, [open])
 
+	const giveFocusBack = useRef(returnFocus)
+	giveFocusBack.current = returnFocus
+
 	// Closing by unmounting still returns focus.
-	useEffect(() => () => returnFocusTo.current?.focus(), [])
+	useEffect(
+		() => () => {
+			if (giveFocusBack.current) returnFocusTo.current?.focus()
+		},
+		[],
+	)
 
 	return (
 		<dialog
@@ -50,7 +69,7 @@ export function Dialog({ open, onClose, title, children, className, locked }: Di
 			}}
 			onClose={(event) => {
 				if (event.target !== event.currentTarget) return
-				returnFocusTo.current?.focus()
+				if (returnFocus) returnFocusTo.current?.focus()
 				returnFocusTo.current = null
 				if (open) onClose()
 			}}

@@ -9,7 +9,7 @@ import { failure } from '../errors'
 
 const STATUSES: readonly NodeStatus[] = ['none', 'todo', 'draft', 'revised', 'done']
 
-const COLUMNS =
+export const COLUMNS =
 	'id, parent_id, ord, kind, title, synopsis, status, labels, words, chars, blocks, created_at, updated_at, trashed_at'
 
 function labelsOf(value: SqlValue): string[] {
@@ -21,7 +21,7 @@ function labelsOf(value: SqlValue): string[] {
 	}
 }
 
-function rowToNode(row: SqlValue[]): NodeRow {
+export function rowToNode(row: SqlValue[]): NodeRow {
 	return {
 		id: String(row[0]),
 		parentId: row[1] === null ? null : String(row[1]),
