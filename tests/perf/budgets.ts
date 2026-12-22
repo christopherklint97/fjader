@@ -70,6 +70,9 @@ export const budgets = {
 	/** Compare two versions of the 10,000-word scene, at four times CPU slowdown
 	 * (docs/specs/11-snapshots.md). */
 	compareScene: same(200),
+	/** Count the words of a selection spanning the whole fixture, at four times CPU slowdown in
+	 * Chromium (docs/specs/12-word-targets.md; not in the plan). */
+	selectionWords: same(100),
 	/** JavaScript heap with the project open, in MB (an automated guard). */
 	heapMb: same(50),
 	/** Stored size of the test project before snapshots, in MB. */

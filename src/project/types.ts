@@ -117,7 +117,8 @@ export interface ProjectStore {
 	trash(id: NodeId): Promise<void>
 	restore(id: NodeId): Promise<void>
 	purge(ids: NodeId[]): Promise<void>
-	importNodes(nodes: NewNode[]): Promise<void>
+	/** `asDayStart`: the nodes are a new project's content, not written today (word targets). */
+	importNodes(nodes: NewNode[], options?: { asDayStart?: boolean }): Promise<void>
 
 	splitScene(at: Position): Promise<SceneId>
 	mergeWithPrevious(sceneId: SceneId): Promise<void>

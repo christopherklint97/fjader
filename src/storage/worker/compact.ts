@@ -8,6 +8,48 @@ import type { Ctx } from './context'
 import { type Db, num } from './db'
 import { localDay } from './env'
 
+/** Today's daily_words row is created by the day's first change, with the manuscript's total
+ * before that change as its start (docs/specs/12-word-targets.md). Call it in the change's
+ * transaction, before the change. */
+export async function startDay(db: Db, now: number): Promise<string> {
+	const day = localDay(now)
+	if ((await db.all('SELECT 1 FROM daily_words WHERE day = ?', [day])).length === 0) {
+		const total = await manuscriptWords(db)
+		await db.run('INSERT INTO daily_words (day, start_words, end_words) VALUES (?, ?, ?)', [
+			day,
+			total,
+			total,
+		])
+	}
+	return day
+}
+
+/** After a change in the same transaction: today's end is the manuscript's total now. */
+export async function endDay(db: Db, day: string): Promise<void> {
+	await db.run('UPDATE daily_words SET end_words = ? WHERE day = ?', [
+		await manuscriptWords(db),
+		day,
+	])
+}
+
+/** Today starts from the manuscript as it is now: a new project's imported content, which is not
+ * written today. */
+export async function setDayStart(db: Db, now: number): Promise<void> {
+	const total = await manuscriptWords(db)
+	await db.run(
+		'INSERT INTO daily_words (day, start_words, end_words) VALUES (?, ?, ?) ON CONFLICT (day) DO UPDATE SET start_words = excluded.start_words, end_words = excluded.end_words',
+		[localDay(now), total, total],
+	)
+}
+
+/** A tree change that can move the manuscript's total (creating, trashing, restoring, moving or
+ * purging nodes), inside its transaction: counted in today's row like an edit. */
+export async function countedChange(ctx: Ctx, change: () => Promise<void>): Promise<void> {
+	const day = await startDay(ctx.db, ctx.env.now())
+	await change()
+	await endDay(ctx.db, day)
+}
+
 /** The word total of the manuscript: live scenes whose ancestors are all live. */
 export function manuscriptWords(db: Db): Promise<number> {
 	return num(
@@ -71,16 +113,10 @@ export async function compactScene(ctx: Ctx, sceneId: SceneId): Promise<boolean>
 		ydoc.destroy()
 		if (!doc) return true
 
-		const day = localDay(ctx.env.now())
-		const hasDay = (await db.all('SELECT 1 FROM daily_words WHERE day = ?', [day])).length > 0
-		const before = hasDay ? 0 : await manuscriptWords(db)
+		const day = await startDay(db, ctx.env.now())
 		stats = statsOf(doc)
 		await storeText(db, sceneId, plainText(doc), stats)
-		const after = await manuscriptWords(db)
-		await db.run(
-			'INSERT INTO daily_words (day, start_words, end_words) VALUES (?, ?, ?) ON CONFLICT (day) DO UPDATE SET end_words = excluded.end_words',
-			[day, before, after],
-		)
+		await endDay(db, day)
 		return true
 	})
 	const done = stats as SceneStats | null

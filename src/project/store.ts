@@ -450,10 +450,10 @@ export function createProjectStore(deps: ProjectStoreDeps): ProjectStore & { des
 			await persist(() => storage.purgeNodes(ids))
 		},
 
-		async importNodes(nodes) {
+		async importNodes(nodes, options) {
 			for (const { state: _state, ...row } of nodes) rows.set(row.id, row)
 			treeChanged()
-			await persist(() => storage.createNodes(nodes))
+			await persist(() => storage.createNodes(nodes, options))
 		},
 
 		async splitScene(at: Position) {

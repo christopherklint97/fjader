@@ -405,8 +405,8 @@ class Client implements StorageClient {
 	loadTree() {
 		return this.request<Awaited<ReturnType<StorageClient['loadTree']>>>('loadTree')
 	}
-	createNodes(nodes: Parameters<StorageClient['createNodes']>[0]) {
-		return this.request<void>('createNodes', [nodes])
+	createNodes(...args: Parameters<StorageClient['createNodes']>) {
+		return this.request<void>('createNodes', args)
 	}
 	updateNode(...args: Parameters<StorageClient['updateNode']>) {
 		return this.request<void>('updateNode', args)
