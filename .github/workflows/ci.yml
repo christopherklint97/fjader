@@ -124,6 +124,14 @@ jobs:
           path: tests/perf/results/*.json
           retention-days: 30
           if-no-files-found: ignore
+      - name: Upload screenshots
+        if: success() || failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screens
+          path: tests/e2e/screens/
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Upload traces
         if: failure()
         uses: actions/upload-artifact@v7

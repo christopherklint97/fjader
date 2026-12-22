@@ -1,0 +1,215 @@
+/* The editor pane (docs/specs/05-editor-windowing.md): the manuscript as a calm column of text.
+   The column is at most 680 CSS px wide with 16 px side padding; text size follows the root. */
+
+/* With a project open, the pane scrolls rather than the page. */
+.fj-shell:has(.fj-editor) {
+	height: 100dvh;
+	min-height: 0;
+	overflow: hidden;
+}
+.fj-shell:has(.fj-editor) .fj-project__sidebar,
+.fj-shell:has(.fj-editor) .fj-project__panel {
+	min-height: 0;
+	overflow-y: auto;
+}
+.fj-shell:has(.fj-editor) .fj-project__main {
+	min-height: 0;
+	overflow: hidden;
+}
+
+.fj-panes {
+	position: relative;
+	flex: 1 1 auto;
+	min-height: 0;
+	display: flex;
+}
+
+.fj-editor {
+	position: relative;
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	-webkit-overflow-scrolling: touch;
+	background: var(--color-bg);
+}
+/* Anchoring is done in script (architecture.md section 8.2) unless ?anchor=native. */
+.fj-editor.manual-anchor {
+	overflow-anchor: none;
+}
+
+.fj-editor__column {
+	position: relative;
+	max-width: 680px;
+	margin: 0 auto;
+	padding: var(--space-5) 16px 40vh;
+	font-family: var(--font-text);
+	font-size: 1.125rem;
+	line-height: var(--line-height-text);
+	color: var(--color-text);
+}
+
+/* Folder headings: chapter titles in the manuscript. */
+.folder-title {
+	margin: 0;
+	padding: var(--space-7) 0 var(--space-3);
+	font-family: var(--font-text);
+	font-size: 1.375rem;
+	font-weight: 600;
+	line-height: 1.3;
+	letter-spacing: 0.01em;
+	text-align: center;
+}
+.folder-title[data-depth="1"],
+.folder-title[data-depth="2"],
+.folder-title[data-depth="3"] {
+	padding-top: var(--space-6);
+	font-size: 1.125rem;
+}
+.fj-editor__column > .folder-title:first-child {
+	padding-top: var(--space-3);
+}
+
+/* A scene. Unmounted slots keep a height (set inline) so that the scroll range stays put. */
+.slot {
+	position: relative;
+	box-sizing: border-box;
+	padding: var(--space-4) 0;
+}
+.slot:focus-visible {
+	box-shadow: none;
+	outline: 2px solid var(--color-focus);
+	outline-offset: 2px;
+	border-radius: var(--radius-1);
+}
+/* A short rule between two scenes. */
+.slot + .slot::before {
+	content: "";
+	position: absolute;
+	top: 0;
+	left: 50%;
+	width: 3rem;
+	margin-left: -1.5rem;
+	border-top: 1px solid var(--color-border);
+}
+.slot--unmounted {
+	overflow: hidden;
+}
+
+.slot__unreadable {
+	margin: 0;
+	padding: var(--space-3) var(--space-4);
+	border: 1px solid var(--color-border-strong);
+	border-radius: var(--radius-1);
+	font-family: var(--font-ui);
+	font-size: var(--font-size-1);
+	line-height: var(--line-height-ui);
+	color: var(--color-text-muted);
+}
+
+/* The text. */
+.scene-text {
+	outline: none;
+	white-space: pre-wrap;
+	word-wrap: break-word;
+	overflow-wrap: break-word;
+	font-variant-ligatures: common-ligatures;
+	caret-color: var(--color-accent);
+	hyphens: manual;
+}
+.scene-text:focus-visible {
+	box-shadow: none;
+}
+.scene-text p {
+	margin: 0 0 0.75em;
+}
+.scene-text > :last-child,
+.scene-text blockquote > :last-child {
+	margin-bottom: 0;
+}
+.scene-text h3,
+.scene-text h4,
+.scene-text h5 {
+	margin: 1.2em 0 0.6em;
+	font-family: var(--font-text);
+	font-weight: 600;
+	line-height: 1.3;
+}
+.scene-text > :first-child {
+	margin-top: 0;
+}
+.scene-text h3 {
+	font-size: 1.3em;
+}
+.scene-text h4 {
+	font-size: 1.15em;
+}
+.scene-text h5 {
+	font-size: 1em;
+	font-style: italic;
+}
+.scene-text blockquote {
+	margin: 0 0 0.75em;
+	padding: 0 0 0 1.25em;
+	border-left: 2px solid var(--color-border-strong);
+	color: var(--color-text);
+}
+.scene-text hr {
+	height: auto;
+	margin: 1.25em 0;
+	border: none;
+	text-align: center;
+	color: var(--color-text-muted);
+}
+.scene-text hr::after {
+	content: "*\2003*\2003*";
+	line-height: 1;
+}
+.scene-text hr.ProseMirror-selectednode {
+	outline: 2px solid var(--color-focus);
+	outline-offset: 2px;
+}
+.scene-text u {
+	text-decoration-thickness: 1px;
+	text-underline-offset: 0.15em;
+}
+.scene-text ::selection {
+	background: color-mix(in srgb, var(--color-accent) 28%, transparent);
+}
+
+/* "Empty scene" while the scene has no text and no focus. */
+.scene-text .placeholder::before {
+	content: attr(data-placeholder);
+	float: left;
+	height: 0;
+	pointer-events: none;
+	font-style: italic;
+	color: var(--color-text-muted);
+}
+.scene-text.ProseMirror-focused .placeholder::before {
+	content: none;
+}
+
+/* ProseMirror's own rules (prosemirror-view/style/prosemirror.css), which the view expects. */
+.ProseMirror {
+	position: relative;
+	-webkit-tap-highlight-color: transparent;
+}
+.ProseMirror-hideselection *::selection {
+	background: transparent;
+}
+.ProseMirror-hideselection {
+	caret-color: transparent;
+}
+.ProseMirror [draggable][contenteditable="false"] {
+	user-select: text;
+}
+.ProseMirror-gapcursor {
+	display: none;
+}
+
+/* Find and other outside highlights use their own classes; this is the default look. */
+.fj-highlight {
+	background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+	border-radius: 2px;
+}

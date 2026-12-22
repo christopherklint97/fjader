@@ -155,6 +155,15 @@ export const en = {
 	'block.heading3': 'Heading 3',
 	'block.blockquote': 'Block quote',
 	'block.scene_break': 'Scene break',
+	'editor.manuscript': 'Manuscript',
+	'editor.sceneOf': 'Scene {n} of {total}',
+	'editor.untitledScene': 'Untitled scene',
+	'editor.untitledFolder': 'Untitled folder',
+	'editor.emptyScene': 'Empty scene',
+	'editor.unreadable.newer':
+		'This scene was saved by a newer version of Fjäder and cannot be shown here. It is kept as it is.',
+	'editor.unreadable.corrupt':
+		'This scene is damaged and cannot be shown. It is kept as it is; a snapshot or a backup can bring back its text.',
 } as const
 
 export type MessageKey = keyof typeof en

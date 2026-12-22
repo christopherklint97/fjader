@@ -57,7 +57,7 @@ export function useActivePane(): EditorPane | null
 
 - The scroll container has `role="feed"`.
 - Each slot is `<div class="slot" role="article" data-scene-id="…" tabindex="-1">` with an `aria-label` built from the folder path, the scene title and "Scene n of m".
-- Each folder heading is `<h2 class="folder-title" data-node-id="…">`.
+- Each folder heading is `<h2 class="folder-title" data-node-id="…" aria-hidden="true">`. A feed may contain only articles, so the headings are hidden from assistive technology; each article's label carries its folder path.
 - A mounted editor is the slot's only child, with `spellcheck="true"` and the project's `lang`.
 
 **Modules** in `src/editor/`:
@@ -65,7 +65,7 @@ export function useActivePane(): EditorPane | null
 | Directory | Content |
 |---|---|
 | `windowing/window.ts` | which scenes are mounted, prefetch, pinning (section 8.1) |
-| `windowing/anchor.ts` | `keepAnchor` (section 8.2) and nothing else |
+| `windowing/anchor.ts` | `keepAnchor` (section 8.2), the anchor held across a width change, and `?anchor=native`; no other scroll correction lives elsewhere |
 | `windowing/heights.ts` | estimates and remembered heights; reset on width change |
 | `scene/` | creating and destroying one scene's `EditorView`: `initProseMirrorDoc`, the binding plugin, `provenancePlugin`, the profile's keymap, the decoration plugin |
 | `pane.ts` | `createEditorPane` |
@@ -96,7 +96,7 @@ Browser tests run in Chromium and WebKit on the fixture unless noted.
 8. `SceneStore.apply` on a mounted scene updates the visible text.
 9. Undo after typing in two scenes reverts the newer change and scrolls it into view.
 10. Deleting a scene, creating one, and moving one in the tree (through `ProjectStore`) updates the slots, and a mounted scene that did not move keeps its DOM node.
-11. With `?anchor=native`, criteria 1 to 5 still pass.
+11. With `?anchor=native`, criteria 1 to 5 still pass. Criteria 2 to 5 are checked in Chromium only: Playwright's WebKit does not anchor scrolling itself, so with the browser left to do it, text moves when scenes mount above the viewport. Whether Safari on the phone anchors is part of the phone check (`architecture.md` section 17).
 12. Pasting HTML containing a table, an image, a link and a `<span data-prov="ai">` outside a `data-fjader` element yields paragraphs of unmarked text.
 13. No axe violations on the project screen with a project open.
 

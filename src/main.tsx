@@ -8,6 +8,7 @@ import { startUpdates } from './sw/page'
 import './ui/tokens.css'
 import './ui/ui.css'
 import './app/app.css'
+import './editor/editor.css'
 
 // Starting without a route opens the project that was open last (docs/specs/04-project-state.md).
 const start = startHash(location.hash, lastProject())

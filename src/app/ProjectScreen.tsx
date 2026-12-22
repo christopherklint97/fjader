@@ -2,7 +2,7 @@
 // provides it to everything inside, and lays out the named regions, each with the component its
 // package owns. Under 720 CSS px the sidebar and the side panel are bottom sheets.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { EditorPanes } from '../editor/EditorPanes'
+import { ActivePaneProvider, EditorPanes } from '../editor/EditorPanes'
 import { BackupMenuItems } from '../features/backup/BackupMenuItems'
 import { BackupReminder } from '../features/backup/BackupReminder'
 import { ExportMenuItem } from '../features/export/ExportMenuItem'
@@ -89,7 +89,9 @@ export function ProjectScreen({ projectId }: { projectId: string }) {
 	if (state.kind === 'open') {
 		return (
 			<ProjectContext.Provider value={state.project}>
-				<OpenProject />
+				<ActivePaneProvider>
+					<OpenProject />
+				</ActivePaneProvider>
 			</ProjectContext.Provider>
 		)
 	}

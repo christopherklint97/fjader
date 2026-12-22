@@ -55,22 +55,36 @@ export function docFromYdoc(ydoc: Y.Doc, profile: FormatProfile): PMNode {
 	return doc
 }
 
-/** Throws newer-schema when the fragment names a node type or mark the schema does not have. */
+/** Throws newer-schema when the fragment names a node type, mark or attribute the schema does
+ * not have. Converting would drop it, and the first edit of the block would then delete it from
+ * the stored scene. */
 function checkNames(type: Y.XmlFragment | Y.XmlElement, schema: Schema): void {
 	for (const child of type.toArray()) {
 		if (child instanceof Y.XmlElement) {
-			if (!schema.nodes[child.nodeName]) {
-				throw new SceneDocError('newer-schema', `unknown node type ${child.nodeName}`)
-			}
+			const nodeType = schema.nodes[child.nodeName]
+			if (!nodeType) throw new SceneDocError('newer-schema', `unknown node type ${child.nodeName}`)
+			checkAttrs(Object.keys(child.getAttributes()), nodeType.spec.attrs, child.nodeName)
 			checkNames(child, schema)
 		} else if (child instanceof Y.XmlText) {
 			for (const op of child.toDelta() as { attributes?: Record<string, unknown> }[]) {
-				for (const key of Object.keys(op.attributes ?? {})) {
+				for (const [key, value] of Object.entries(op.attributes ?? {})) {
 					// y-prosemirror names overlapping marks `<name>--<hash>`.
 					const name = key.split('--')[0] as string
-					if (!schema.marks[name]) throw new SceneDocError('newer-schema', `unknown mark ${name}`)
+					const markType = schema.marks[name]
+					if (!markType) throw new SceneDocError('newer-schema', `unknown mark ${name}`)
+					if (value !== null && typeof value === 'object') {
+						checkAttrs(Object.keys(value), markType.spec.attrs, name)
+					}
 				}
 			}
+		}
+	}
+}
+
+function checkAttrs(keys: string[], known: object | undefined, owner: string): void {
+	for (const key of keys) {
+		if (!known || !Object.hasOwn(known, key)) {
+			throw new SceneDocError('newer-schema', `unknown attribute ${key} of ${owner}`)
 		}
 	}
 }
