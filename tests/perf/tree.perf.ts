@@ -38,13 +38,27 @@ test('tree: open, choose a row, move', async ({ page, context }) => {
 			if (!button) throw new Error('no Scenes button')
 			const start = performance.now()
 			button.click()
+			const afterClick = performance.now() - start
 			// Until the rows are in the DOM and laid out.
 			while (document.querySelectorAll('[role="treeitem"]').length === 0) {
 				if (performance.now() - start > 5000) throw new Error('the tree did not render')
 				await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 			}
+			const rowsAt = performance.now() - start
 			await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
-			return performance.now() - start
+			const end = performance.now() - start
+			const w = window as unknown as { __diag?: unknown[] }
+			w.__diag = [
+				...(w.__diag ?? []),
+				{
+					afterClick: Math.round(afterClick),
+					rowsAt: Math.round(rowsAt),
+					end: Math.round(end),
+					rows: document.querySelectorAll('[role="treeitem"]').length,
+					nodes: document.querySelectorAll('*').length,
+				},
+			]
+			return end
 		})
 	const closeSheet = async () => {
 		await app.getByRole('dialog', { name: 'Scenes' }).getByRole('button', { name: 'Close' }).click()
@@ -56,6 +70,9 @@ test('tree: open, choose a row, move', async ({ page, context }) => {
 		opens.push(await openSheet())
 		await closeSheet()
 	}
+	console.log(
+		`tree-open diagnostics: ${JSON.stringify(await app.evaluate(() => (window as unknown as { __diag?: unknown[] }).__diag))}`,
+	)
 	report('tree-open', median(opens), budgets.tree.open.phone)
 
 	// Choose a scene far away: the row to the goTo call, then the editor shows it.
