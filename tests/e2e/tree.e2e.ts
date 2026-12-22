@@ -320,6 +320,8 @@ test.describe('phone', () => {
 		await expect.poll(() => titles(page)).toEqual(['Second', 'Untitled scene', 'Chapter'])
 
 		// Without a drag or a hardware key: the same move from the row menu.
+		// (The click that ends a drag is swallowed for 400 ms; a synthetic drag has none.)
+		await page.waitForTimeout(450)
 		await menuOf(item(page, 'Second'))
 		await page.getByRole('button', { name: 'Move down' }).click()
 		await expect.poll(() => titles(page)).toEqual(['Untitled scene', 'Second', 'Chapter'])
