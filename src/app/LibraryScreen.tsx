@@ -305,7 +305,11 @@ export function LibraryScreen() {
 								if (file) void restore(file)
 							}}
 						/>
-						<ImportEntry />
+						<ImportEntry
+							onCreated={(id) => {
+								location.hash = routeHref({ screen: 'project', projectId: id })
+							}}
+						/>
 						<StorageSettingsEntry />
 					</div>
 				) : null}

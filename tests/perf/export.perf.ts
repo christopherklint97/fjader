@@ -7,7 +7,7 @@ import { importFixture, openExportDialog } from '../e2e/export-fixture'
 import { test } from '../persistent-context'
 import { desktop } from '../viewports'
 import { budgets } from './budgets'
-import { report, withCpuThrottle } from './measure'
+import { longestTask, observeLongestTask, report, withCpuThrottle } from './measure'
 
 const FIXTURE_FILE = path.join(import.meta.dirname, '..', '..', 'dist-harness', 'fixture.fjader')
 
@@ -20,17 +20,7 @@ for (const slowdown of [1, 4]) {
 		test.setTimeout(300_000)
 		await importFixture(page)
 		const dialog = await openExportDialog(page)
-		await page.evaluate(() => {
-			const w = window as unknown as { __longest: number }
-			w.__longest = 0
-			try {
-				new PerformanceObserver((list) => {
-					for (const entry of list.getEntries()) w.__longest = Math.max(w.__longest, entry.duration)
-				}).observe({ type: 'longtask', buffered: false })
-			} catch {
-				// Long task entries exist in Chromium only.
-			}
-		})
+		await observeLongestTask(page)
 		if (slowdown > 1) await withCpuThrottle(page, slowdown)
 		const downloading = page.waitForEvent('download', { timeout: 280_000 })
 		const start = Date.now()
@@ -39,10 +29,7 @@ for (const slowdown of [1, 4]) {
 		const elapsed = Date.now() - start
 		if (slowdown > 1) {
 			report('export-fixture', elapsed, budgets.exportFixture.phone)
-			const longest = await page.evaluate(
-				() => (window as unknown as { __longest: number }).__longest,
-			)
-			report('export-longest-task', longest, budgets.exportLongestTask.phone)
+			report('export-longest-task', await longestTask(page), budgets.exportLongestTask.phone)
 		} else {
 			console.log(`export-fixture unthrottled [${test.info().project.name}]: ${elapsed} ms`)
 		}

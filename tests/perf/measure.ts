@@ -47,3 +47,61 @@ export function report(name: string, value: number, budget: number): void {
 	console.log(`${name} [${info.project.name}]: ${result.value} (budget ${budget})`)
 	expect(value, `${name} is over its budget of ${budget}`).toBeLessThanOrEqual(budget)
 }
+
+interface TaskProbe {
+	__tasks: { longtask: number; lag: number; observer: PerformanceObserver | null; stop: () => void }
+}
+
+/** Starts recording the longest main-thread task on this page from now on (Chromium; other
+ * engines report 0). Two sources are combined: `longtask` entries (tasks over 50 ms), and the
+ * lateness of a 10 ms timer, which a task of that length delays by its own duration. Call it
+ * again after a navigation or reload, which discards the page's observers. */
+export function observeLongestTask(page: Page): Promise<void> {
+	return page.evaluate(() => {
+		const w = window as unknown as TaskProbe
+		w.__tasks?.stop()
+		const state: TaskProbe['__tasks'] = {
+			longtask: 0,
+			lag: 0,
+			observer: null,
+			stop: () => {},
+		}
+		w.__tasks = state
+		try {
+			state.observer = new PerformanceObserver((list) => {
+				for (const entry of list.getEntries()) {
+					state.longtask = Math.max(state.longtask, entry.duration)
+				}
+			})
+			state.observer.observe({ type: 'longtask', buffered: false })
+		} catch {
+			// Long task entries exist in Chromium only.
+		}
+		const INTERVAL = 10
+		let last = performance.now()
+		const timer = setInterval(() => {
+			const now = performance.now()
+			state.lag = Math.max(state.lag, now - last - INTERVAL)
+			last = now
+		}, INTERVAL)
+		state.stop = () => {
+			clearInterval(timer)
+			state.observer?.disconnect()
+		}
+	})
+}
+
+/** The longest main-thread task since observeLongestTask, in ms. Entries the observer has not
+ * delivered yet are collected first: they are queued as a task of their own, so reading right
+ * after the work would miss them. */
+export function longestTask(page: Page): Promise<number> {
+	return page.evaluate(() => {
+		const w = window as unknown as TaskProbe
+		const state = w.__tasks
+		if (!state) throw new Error('observeLongestTask was not called on this page')
+		for (const entry of state.observer?.takeRecords() ?? []) {
+			state.longtask = Math.max(state.longtask, entry.duration)
+		}
+		return Math.max(state.longtask, state.lag)
+	})
+}
