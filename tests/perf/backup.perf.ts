@@ -88,7 +88,7 @@ test('export and restore the fixture as a backup', async ({ page }) => {
 	if (chromium)
 		report('backup-export-longest-task', exported.longest, budgets.backup.longestTask.phone)
 
-	await page.goto('./')
+	await page.goto('./#/')
 	await expectLibrary(page)
 	await watch(page, 'change')
 	await page.locator('input[type="file"]').setInputFiles({
