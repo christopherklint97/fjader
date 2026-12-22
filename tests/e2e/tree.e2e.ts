@@ -32,6 +32,8 @@ async function add(page: Page, kind: 'scene' | 'folder', title: string) {
 }
 
 async function expandAll(page: Page) {
+	// The tree is a chunk of its own: it can arrive after the project has opened.
+	await page.locator('[role="treeitem"]').first().waitFor()
 	for (let i = 0; i < 10; i++) {
 		const closed = page.locator('[role="treeitem"][aria-expanded="false"]')
 		if ((await closed.count()) === 0) return
