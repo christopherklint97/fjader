@@ -284,3 +284,18 @@ describe('novel layout', () => {
 		expect(all[at - 1]).toContain('<w:pageBreakBefore/>')
 	})
 })
+
+describe('text fidelity', () => {
+	test('the extracted text equals the manuscript text in order, plus the added lines', async () => {
+		const scenes = [
+			scene(p(text('Ålder är '), text('inte', 'em'), text(' allt.')), p(text('Second 😀 line.'))),
+			scene({ type: 'scene_break' }, p(text('Third.'))),
+		]
+		const { document } = await build(story(scenes))
+		const extracted = paragraphs(document)
+			.map(textOf)
+			.slice(5) // contact block (3 lines), title and byline are added
+			.filter((t) => t !== '' && t !== 'Stars Fall' && t !== 'by Ada Writer')
+		expect(extracted).toEqual(['Ålder är inte allt.', 'Second 😀 line.', '#', '#', 'Third.'])
+	})
+})

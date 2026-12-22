@@ -3,6 +3,7 @@
 import { docFromYdoc, ydocFromStored } from '../../src/model/convert'
 import { prose } from '../../src/model/prose'
 import { plainText } from '../../src/model/text'
+import { manuscriptOrder } from '../../src/model/tree'
 import {
 	createStorageClient,
 	StorageRequestError,
@@ -167,6 +168,27 @@ function expectedText(sceneId: string, seed: number, count: number): string {
 	return typist.text()
 }
 
+/** The text of every paragraph of the live scenes, in manuscript order (the DOCX export test's
+ * expected text). */
+async function manuscriptParagraphs(client: StorageClient): Promise<string[]> {
+	const order = manuscriptOrder(await client.loadTree())
+	const paragraphs: string[] = []
+	for (let i = 0; i < order.length; i += 50) {
+		const docs = new Map(
+			(await client.openDocs(order.slice(i, i + 50))).map((d) => [d.sceneId, d] as const),
+		)
+		for (const id of order.slice(i, i + 50)) {
+			const stored = docs.get(id)
+			if (!stored) continue
+			const doc = docFromYdoc(ydocFromStored(stored.state, stored.updates), prose)
+			doc.forEach((block) => {
+				if (block.type.name === 'paragraph') paragraphs.push(block.textContent)
+			})
+		}
+	}
+	return paragraphs
+}
+
 type HarnessClient = ReturnType<typeof harnessClient>
 
 export interface Session extends HarnessClient {
@@ -239,6 +261,7 @@ const harness = {
 	clearAll,
 	fixture,
 	loadDoc,
+	manuscriptParagraphs,
 	ready: true,
 }
 

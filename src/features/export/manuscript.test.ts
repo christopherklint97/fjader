@@ -131,3 +131,11 @@ describe('word count', () => {
 		expect(wordCountLabel(2450)).toBe('about 2,500 words')
 	})
 })
+
+describe('exportFileName', () => {
+	test('drops characters file systems refuse', async () => {
+		const { exportFileName } = await import('./run-export')
+		expect(exportFileName('Stars: a/b?')).toBe('Stars ab.docx')
+		expect(exportFileName('   ')).toBe('Manuscript.docx')
+	})
+})

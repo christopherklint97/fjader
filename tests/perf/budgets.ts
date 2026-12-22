@@ -62,6 +62,11 @@ export const budgets = {
 	heapMb: same(50),
 	/** Stored size of the test project before snapshots, in MB. */
 	storedSizeMb: same(30),
+	/** Export the test project as DOCX, from "Export" to the bytes handed to saveFile, in Chromium
+	 * at four times CPU slowdown (docs/specs/14-docx-export.md; not in the plan). */
+	exportFixture: same(10_000),
+	/** Longest main-thread task during that export. */
+	exportLongestTask: same(100),
 	/** Typing lost if the app is killed. */
 	typingLost: same(1000),
 } as const satisfies Record<string, Budget | Record<string, Budget>>

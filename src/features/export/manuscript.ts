@@ -38,6 +38,10 @@ export interface ManuscriptSource {
 }
 
 const GROUP = 50
+const SLICE_MS = 20
+
+/** Lets the browser paint and handle input; used between scenes so that no frame is long. */
+const yieldToBrowser = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
 /** The scenes of a folder and everything below it, in tree order. */
 function scenesBelow(source: ManuscriptSource, folderId: NodeId, into: NodeRow[]): void {
@@ -115,6 +119,7 @@ function plan(source: ManuscriptSource): Plan[] {
 export async function readManuscript(
 	source: ManuscriptSource,
 	onProgress: (done: number, total: number) => void,
+	signal?: AbortSignal,
 ): Promise<Manuscript> {
 	const plans = plan(source)
 	const kind = hasFolder(source, null) ? 'novel' : 'story'
@@ -123,8 +128,15 @@ export async function readManuscript(
 	let words = 0
 	onProgress(0, ids.length)
 	for (let i = 0; i < ids.length; i += GROUP) {
+		signal?.throwIfAborted()
 		const group = ids.slice(i, i + GROUP)
+		let sliceStart = performance.now()
 		for (const stored of await source.storage.openDocs(group)) {
+			if (performance.now() - sliceStart > SLICE_MS) {
+				await yieldToBrowser()
+				signal?.throwIfAborted()
+				sliceStart = performance.now()
+			}
 			const doc = docFromYdoc(ydocFromStored(stored.state, stored.updates), source.profile)
 			words += statsOf(doc).words
 			docs.set(stored.sceneId, doc.toJSON() as PMNodeJSON)
