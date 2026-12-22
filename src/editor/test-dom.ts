@@ -26,6 +26,7 @@ const KEYS = [
 	'DataTransfer',
 	'getSelection',
 	'MouseEvent',
+	'CSS',
 	'HTMLInputElement',
 	'HTMLButtonElement',
 	'localStorage',

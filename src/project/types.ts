@@ -89,6 +89,10 @@ export interface Navigator {
 	// canGoForward may have changed), and after report() when the scene changed (package 11:
 	// the snapshots panel follows the caret). Not called for a report within one scene.
 	subscribe(listener: () => void): () => void
+	// Addition for package 06: a pane reports the caret a moment after it moves; sync() asks every
+	// pane to report now, so that a command that cuts at the caret (split) reads the caret's place.
+	sync(): void
+	onSync(listener: () => void): () => void
 }
 
 export interface ProjectStore {

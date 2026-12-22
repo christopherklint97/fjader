@@ -26,12 +26,25 @@ export function Details({ id, onClose }: { id: NodeId; onClose: () => void }) {
 	const [status, setStatus] = useState<NodeStatus>(node?.status ?? 'none')
 	const [labels, setLabels] = useState((node?.labels ?? []).join(', '))
 
-	const submit = (event: FormEvent) => {
+	const [saving, setSaving] = useState(false)
+
+	// The dialog stays open, with what was typed, when the write fails.
+	const submit = async (event: FormEvent) => {
 		event.preventDefault()
-		store
-			.update(id, { title: title.trim(), synopsis, status, labels: parseLabels(labels) })
-			.catch(reportError)
-		onClose()
+		if (saving) return
+		setSaving(true)
+		try {
+			await store.update(id, {
+				title: title.trim(),
+				synopsis,
+				status,
+				labels: parseLabels(labels),
+			})
+			onClose()
+		} catch (error) {
+			reportError(error)
+			setSaving(false)
+		}
 	}
 
 	return (

@@ -111,13 +111,19 @@ describe('placementFor', () => {
 })
 
 describe('planKeyMove', () => {
-	test('2: each key move is the placement of the equivalent drop', () => {
+	test('2: each key move puts the node where the equivalent drop would', () => {
+		const result = (id: string, move: 'up' | 'down' | 'in' | 'out') => {
+			const to = planKeyMove(tree, id, move)
+			return to ? after(id, to) : null
+		}
+		expect(result('a2', 'up')).toEqual(['a2', 'a1', 'B'])
+		expect(result('a1', 'down')).toEqual(['a2', 'a1', 'B'])
+		expect(result('B', 'in')).toBeNull()
+		expect(result('C', 'in')).toEqual(['a1', 'a2', 'B', 'C'])
+		expect(result('a2', 'out')).toEqual(['s0', 'A', 'a2', 'C', 's9'])
+		expect(result('b1', 'out')).toEqual(['a1', 'a2', 'B', 'b1'])
+		// The drop of the same row on the same place gives the same answer.
 		expect(planKeyMove(tree, 'a2', 'up')).toEqual(placementFor(tree, 'a2', 'a1', 'before'))
-		expect(planKeyMove(tree, 'a1', 'down')).toEqual(placementFor(tree, 'a1', 'a2', 'after'))
-		expect(planKeyMove(tree, 'B', 'in')).toBeNull()
-		expect(planKeyMove(tree, 'C', 'in')).toEqual(placementFor(tree, 'C', 'A', 'into'))
-		expect(planKeyMove(tree, 'a2', 'out')).toEqual(placementFor(tree, 'a2', 'A', 'after'))
-		expect(planKeyMove(tree, 'b1', 'out')).toEqual({ parentId: 'A', after: 'B' })
 	})
 
 	test('moves that go nowhere give null', () => {

@@ -222,8 +222,12 @@
 
 @media (pointer: coarse), (max-width: 719.98px) {
 	.fj-tree__button {
-		width: 2.5rem;
+		width: var(--target-min);
 		height: var(--target-min);
+	}
+
+	.fj-tree__twist {
+		width: var(--target-min);
 	}
 }
 

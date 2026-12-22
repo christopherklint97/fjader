@@ -19,7 +19,7 @@ The writer sees the project's structure, moves through it, and reshapes it: crea
 
 ## Contracts provided
 
-`src/features/tree/TreePanel.tsx` replaces the stub. Nothing else is exported. The feature registers the shortcuts `scene.new`, `scene.split` and `view.sidebar`.
+`src/features/tree/TreePanel.tsx` replaces the stub. The feature also exports `SidebarToggle` (the top-bar button, always mounted, that registers the shortcuts below) and `sidebar.ts` (whether the sidebar or the sheet is open), which `ProjectScreen` uses. The row menu carries Move up, Move down, Move into folder above and Move out of folder, for a touch screen reader that can neither drag nor press Alt. The feature registers the shortcuts `scene.new`, `scene.split` and `view.sidebar`.
 
 ## Contracts consumed
 

@@ -81,6 +81,17 @@ interface Api {
 
 const COUNT_THROTTLE_MS = 150
 
+// The moves of Alt+arrows as menu items: a touch screen reader cannot drag or press Alt.
+const MOVE_ITEMS: {
+	move: KeyMove
+	label: 'tree.moveUp' | 'tree.moveDown' | 'tree.moveIn' | 'tree.moveOut'
+}[] = [
+	{ move: 'up', label: 'tree.moveUp' },
+	{ move: 'down', label: 'tree.moveDown' },
+	{ move: 'in', label: 'tree.moveIn' },
+	{ move: 'out', label: 'tree.moveOut' },
+]
+
 export function TreePanel() {
 	const project = useProject()
 	const { store, navigator } = project
@@ -193,7 +204,7 @@ export function TreePanel() {
 		else if (a.bottom > b.bottom) list.scrollTop += a.bottom - b.bottom
 	}
 	const rowElement = (id: NodeId) =>
-		listRef.current?.querySelector<HTMLElement>(`[data-node-id="${id}"]`) ?? null
+		listRef.current?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(id)}"]`) ?? null
 
 	useLayoutEffect(() => {
 		if (pendingFocus.current) {
@@ -268,7 +279,9 @@ export function TreePanel() {
 		const index = rows.findIndex((r) => r.node.id === id)
 		pendingFocus.current = (rows[index + 1] ?? rows[index - 1])?.node.id ?? null
 		const title = titleOf(store.node(id) as NodeRow)
-		trashNode(project, id).then(() => announce(t('tree.trashed', { title })))
+		trashNode(project, id).then((done) => {
+			if (done) announce(t('tree.trashed', { title }))
+		})
 	}
 
 	const openMenu = (id: NodeId, anchor: HTMLElement) => {
@@ -450,7 +463,11 @@ export function TreePanel() {
 			},
 			hover: setDrop,
 			drop(id, target) {
-				if (!target) return
+				if (!target) {
+					const node = store.node(id)
+					if (node) announce(t('tree.cannotMove', { title: titleOf(node) }))
+					return
+				}
 				void moveRef.current(id, placementFor(store, id, target.id, target.zone))
 			},
 			end() {
@@ -577,6 +594,16 @@ export function TreePanel() {
 								{t('tree.merge')}
 							</MenuItem>
 						) : null}
+						{MOVE_ITEMS.map(({ move: direction, label }) =>
+							planKeyMove(store, menu.id, direction) ? (
+								<MenuItem
+									key={direction}
+									onSelect={() => void move(menu.id, planKeyMove(store, menu.id, direction))}
+								>
+									{t(label)}
+								</MenuItem>
+							) : null,
+						)}
 						<MenuItem danger onSelect={() => trash(menu.id)}>
 							{t('tree.trash')}
 						</MenuItem>
@@ -629,7 +656,8 @@ const RowView = memo(function RowView(props: RowProps) {
 			aria-setsize={size}
 			aria-expanded={folder ? expanded : undefined}
 			aria-selected={selected}
-			aria-labelledby={`${titleId} ${detailId}`}
+			aria-labelledby={editing ? undefined : `${titleId} ${detailId}`}
+			aria-label={editing ? title : undefined}
 			tabIndex={tabbable ? 0 : -1}
 			onClick={(event) => api.current.click(node.id, event)}
 			onDoubleClick={(event) => {

@@ -209,8 +209,6 @@ test.describe('wide screen', () => {
 		)
 		await expect(page.locator('.fj-tree__total')).toContainText('2 words')
 		for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowLeft')
-		// The editor reports the caret's place to the navigator after a short debounce.
-		await page.waitForTimeout(500)
 
 		await menuOf(page.getByRole('treeitem').first())
 		await page.getByRole('button', { name: 'Split at caret' }).click()
@@ -320,5 +318,10 @@ test.describe('phone', () => {
 			},
 		)
 		await expect.poll(() => titles(page)).toEqual(['Second', 'Untitled scene', 'Chapter'])
+
+		// Without a drag or a hardware key: the same move from the row menu.
+		await menuOf(item(page, 'Second'))
+		await page.getByRole('button', { name: 'Move down' }).click()
+		await expect.poll(() => titles(page)).toEqual(['Untitled scene', 'Second', 'Chapter'])
 	})
 })

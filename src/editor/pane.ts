@@ -429,12 +429,16 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 		emit({ type: 'format', state })
 	}
 
+	const reportNow = () => {
+		const selection = selectionOf(caretSlot())
+		if (selection) navigator.report(paneId, selection.head)
+	}
+
 	const scheduleReport = () => {
 		if (reportTimer) return
 		reportTimer = setTimeout(() => {
 			reportTimer = null
-			const selection = selectionOf(caretSlot())
-			if (selection) navigator.report(paneId, selection.head)
+			reportNow()
 		}, REPORT_MS)
 	}
 
@@ -593,6 +597,12 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 	const stopGo = navigator.onGo((pos, opts) => {
 		void pane.jumpTo(pos, opts)
 	})
+	const stopSync = navigator.onSync(() => {
+		if (!reportTimer) return
+		clearTimeout(reportTimer)
+		reportTimer = null
+		reportNow()
+	})
 
 	// ---------------------------------------------------------------- the pane
 
@@ -712,6 +722,7 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 			destroyed = true
 			stopStore()
 			stopGo()
+			stopSync()
 			stopKeyboard()
 			resizeObserver.disconnect()
 			win?.removeEventListener('keydown', onWindowKey)

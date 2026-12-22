@@ -101,4 +101,20 @@ describe('Navigator', () => {
 		expect(saved).toHaveLength(2)
 		nav.destroy()
 	})
+
+	test('sync() calls the panes that registered, until they unregister', () => {
+		const nav = createNavigator({ initial: at(0), save: async () => {} })
+		let calls = 0
+		const off = nav.onSync(() => {
+			calls++
+			nav.report('pane', at(5))
+		})
+		nav.sync()
+		expect(calls).toBe(1)
+		expect(nav.current()).toEqual(at(5))
+		off()
+		nav.sync()
+		expect(calls).toBe(1)
+		nav.destroy()
+	})
 })

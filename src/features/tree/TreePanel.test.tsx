@@ -39,7 +39,7 @@ afterAll(async () => {
 	removeTestDom()
 })
 
-async function mount() {
+async function mount(caretIn: 'first' | 'a1' = 'first') {
 	const setup = await memoryProject({ title: 'Tree' })
 	const { project, first } = setup
 	const store = project.store
@@ -48,7 +48,7 @@ async function mount() {
 	const a1 = await store.createScene(a.id, null, { title: 'One' })
 	const a2 = await store.createScene(a.id, a1.id, { title: 'Two' })
 	const b = await store.createFolder(null, a.id, 'Part B')
-	project.navigator.report('test', { sceneId: first, offset: 0 })
+	project.navigator.report('test', { sceneId: caretIn === 'a1' ? a1.id : first, offset: 0 })
 	localStorage.clear()
 	const host = document.createElement('div')
 	document.body.append(host)
@@ -96,6 +96,14 @@ describe('TreePanel', () => {
 	let ctx: Awaited<ReturnType<typeof mount>>
 	beforeAll(async () => {
 		ctx = await mount()
+	})
+
+	test('a tree opened for the first time shows the folder that holds the caret', async () => {
+		const other = await mount('a1')
+		expect(other.names()).toEqual(['Untitled scene', 'Part A', 'One', 'Two', 'Part B'])
+		expect(other.row('One').getAttribute('aria-selected')).toBe('true')
+		expect(other.row('Part A').getAttribute('aria-expanded')).toBe('true')
+		expect(other.row('Part B').getAttribute('aria-expanded')).toBe('false')
 	})
 
 	test('shows folders and scenes with the tree attributes; only the caret folder is open', () => {
