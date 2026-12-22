@@ -25,7 +25,7 @@ export function NavigationControls() {
 	useShortcut('nav.forward', () => navigator.forward(), canForward && !quickOpen)
 
 	return (
-		<div className="fj-nav" role="group" aria-label={t('nav.group')}>
+		<div className="fj-nav">
 			<button
 				type="button"
 				className="fj-button fj-button--icon fj-nav__button"
