@@ -116,6 +116,16 @@ test('9: quick open and the top bar on a phone', async ({ page }) => {
 		expect(right, `right edge of "${name}"`).toBeLessThanOrEqual(width)
 	}
 
+	// There is no room for the bookmarks button: the project menu holds them.
+	await expect(bar.getByRole('button', { name: 'Bookmarks' })).toHaveCount(0)
+	await bar.getByRole('button', { name: 'Project menu' }).click()
+	const menu = page.locator('.fj-menu:popover-open')
+	await expect(menu.getByText('No bookmarks yet.')).toBeVisible()
+	await expect(menu.getByRole('button', { name: 'Add bookmark here' })).toBeVisible()
+	await expectNoA11yViolations(page)
+	await page.keyboard.press('Escape')
+	await expect(menu).toBeHidden()
+
 	await bar.getByRole('button', { name: 'Quick open' }).click()
 	const dialog = page.getByRole('dialog', { name: 'Quick open' })
 	await expect(dialog).toBeVisible()

@@ -1,7 +1,8 @@
 // The bookmarks menu in the top bar, and the shortcut that adds or removes a bookmark at the caret
 // (docs/specs/10-navigation.md).
-import { type FormEvent, useCallback, useEffect, useState } from 'react'
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { t } from '../../i18n'
+import { useNarrow } from '../../platform/env'
 import { useShortcut } from '../../platform/shortcuts'
 import { type Project, useProject } from '../../project'
 import { Menu, MenuItem } from '../../ui/Menu'
@@ -119,14 +120,16 @@ function Row({
 	)
 }
 
-export function BookmarksMenu() {
+/** What the bookmarks menu holds: add or remove at the caret, and the list with rename and
+ * delete. Loads when the menu around it opens. */
+function BookmarksPanel() {
 	const project = useProject()
 	const toggle = useToggleBookmark()
+	const root = useRef<HTMLDivElement>(null)
 	const [entries, setEntries] = useState<BookmarkEntry[] | null>(null)
 	const [here, setHere] = useState(false)
 	const [editing, setEditing] = useState<string | null>(null)
 	const [refocus, setRefocus] = useState<string | null>(null)
-	useShortcut('bookmark.toggle', toggle)
 
 	const refresh = useCallback(async () => {
 		try {
@@ -143,48 +146,77 @@ export function BookmarksMenu() {
 		}
 	}, [project])
 
+	// The menu around the panel is a popover: load when it opens, drop a rename when it closes.
+	useEffect(() => {
+		const popover = root.current?.closest<HTMLElement>('[popover]')
+		if (!popover) return
+		const onToggle = (event: Event) => {
+			setEditing(null)
+			if ((event as ToggleEvent).newState === 'open') void refresh()
+		}
+		popover.addEventListener('toggle', onToggle)
+		return () => popover.removeEventListener('toggle', onToggle)
+	}, [refresh])
+
 	// After a rename or a delete the row it happened in is gone or rebuilt: focus stays in the menu.
 	useEffect(() => {
 		if (refocus === null || entries === null) return
-		const row = document.querySelector<HTMLElement>(`[data-bookmark="${CSS.escape(refocus)}"]`)
-		const target =
-			row?.querySelector<HTMLElement>('button') ??
-			document.querySelector<HTMLElement>('.fj-bm button')
-		target?.focus()
+		const row = root.current?.querySelector<HTMLElement>(`[data-bookmark="${CSS.escape(refocus)}"]`)
+		;(row ?? root.current)?.querySelector<HTMLElement>('button')?.focus()
 		setRefocus(null)
 	}, [refocus, entries])
 
+	return (
+		<div className="fj-bm" ref={root}>
+			<MenuItem onSelect={toggle}>{t(here ? 'bookmarks.remove' : 'bookmarks.add')}</MenuItem>
+			{entries?.length === 0 ? <p className="fj-bm__none">{t('bookmarks.none')}</p> : null}
+			{entries && entries.length > 0 ? (
+				<ul className="fj-bm__list" aria-label={t('bookmarks.list')}>
+					{entries.map((entry) => (
+						<Row
+							key={entry.bookmark.id}
+							entry={entry}
+							project={project}
+							editing={editing === entry.bookmark.id}
+							onEdit={setEditing}
+							onChanged={(id) => {
+								setRefocus(id)
+								void refresh()
+							}}
+						/>
+					))}
+				</ul>
+			) : null}
+		</div>
+	)
+}
+
+/** The bookmarks button in the top bar, and the shortcut that adds or removes a bookmark. On a
+ * phone the top bar has no room for the button: the project menu holds the bookmarks instead
+ * (BookmarksMenuSection). */
+export function BookmarksMenu() {
+	const toggle = useToggleBookmark()
+	const narrow = useNarrow()
+	useShortcut('bookmark.toggle', toggle)
+	if (narrow) return null
 	return (
 		<Menu
 			label={t('bookmarks.menu')}
 			button={<Icon d="M6 3h8a1 1 0 0 1 1 1v13l-5-3.5L5 17V4a1 1 0 0 1 1-1z" />}
 			buttonClassName="fj-button fj-button--icon fj-nav__button"
-			onOpenChange={(open) => {
-				setEditing(null)
-				if (open) void refresh()
-			}}
 		>
-			<div className="fj-bm">
-				<MenuItem onSelect={toggle}>{t(here ? 'bookmarks.remove' : 'bookmarks.add')}</MenuItem>
-				{entries?.length === 0 ? <p className="fj-bm__none">{t('bookmarks.none')}</p> : null}
-				{entries && entries.length > 0 ? (
-					<ul className="fj-bm__list" aria-label={t('bookmarks.list')}>
-						{entries.map((entry) => (
-							<Row
-								key={entry.bookmark.id}
-								entry={entry}
-								project={project}
-								editing={editing === entry.bookmark.id}
-								onEdit={setEditing}
-								onChanged={(id) => {
-									setRefocus(id)
-									void refresh()
-								}}
-							/>
-						))}
-					</ul>
-				) : null}
-			</div>
+			<BookmarksPanel />
 		</Menu>
+	)
+}
+
+/** The bookmarks inside the project menu, on a phone only. */
+export function BookmarksMenuSection() {
+	if (!useNarrow()) return null
+	return (
+		<>
+			<p className="fj-bm__heading">{t('bookmarks.menu')}</p>
+			<BookmarksPanel />
+		</>
 	)
 }

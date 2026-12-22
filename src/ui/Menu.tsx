@@ -10,14 +10,12 @@ export interface MenuProps {
 	/** What the button shows; the label when omitted. */
 	button?: ReactNode
 	buttonClassName?: string
-	/** Called when the menu opens or closes (to load what it lists when it opens). */
-	onOpenChange?: (open: boolean) => void
 	children: ReactNode
 }
 
 const MARGIN = 8
 
-export function Menu({ label, button, buttonClassName, onOpenChange, children }: MenuProps) {
+export function Menu({ label, button, buttonClassName, children }: MenuProps) {
 	const id = useId()
 	const buttonRef = useRef<HTMLButtonElement>(null)
 	const menuRef = useRef<HTMLDivElement>(null)
@@ -62,7 +60,6 @@ export function Menu({ label, button, buttonClassName, onOpenChange, children }:
 				onToggle={(event) => {
 					const opened = (event.nativeEvent as ToggleEvent).newState === 'open'
 					setExpanded(opened)
-					onOpenChange?.(opened)
 					if (!opened) return
 					place()
 					menuRef.current?.querySelector<HTMLElement>('button, a[href], input')?.focus()
