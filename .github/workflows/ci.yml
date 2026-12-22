@@ -68,6 +68,56 @@ jobs:
       - if: steps.plan.outputs.code == 'true'
         run: bun run test
 
+  # Lab only (removed before merge): timing open-project and tree-open across builds and runners.
+  perf-lab:
+    needs: check
+    if: needs.check.outputs.code == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3, 4, 5]
+    container:
+      image: mcr.microsoft.com/playwright:v1.66.1-noble
+      options: --ipc=host
+    env:
+      HOME: /root
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          ref: 836b4192f7b8fa19907cf293f4c18f806d886b2d
+          path: lab/base
+      - uses: actions/checkout@v7
+        with:
+          ref: 81fd33de73d613331b5fed7c458fcd6e7ee75451
+          path: lab/mid
+      - name: Install unzip and zstd
+        run: apt-get update -qq && apt-get install -y -qq unzip zstd > /dev/null
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: Bun cache directory
+        run: echo "BUN_INSTALL_CACHE_DIR=$GITHUB_WORKSPACE/.bun-cache" >> "$GITHUB_ENV"
+      - name: Restore Bun packages
+        uses: actions/cache/restore@v6
+        with:
+          path: .bun-cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-${{ runner.arch }}-
+      - name: Lab
+        run: PROFILE=${{ matrix.run == 1 && '1' || '0' }} scripts/perf-lab.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: perf-lab-${{ matrix.run }}
+          path: lab.log
+          retention-days: 7
+
   browser:
     needs: check
     if: needs.check.outputs.code == 'true'
