@@ -118,6 +118,9 @@ export class MemoryStorageClient implements StorageClient {
 	private failures = new Map<Method, StorageError[]>()
 	private lockWaiting = false
 	private lockRelease: (() => void) | null = null
+	private changeCount = 0
+	/** The clock exportBackup reads; tests may replace it. */
+	now: () => number = () => Date.now()
 
 	constructor(options: MemoryClientOptions = {}) {
 		this.autoCommit = options.autoCommit ?? true
@@ -274,6 +277,7 @@ export class MemoryStorageClient implements StorageClient {
 
 	private changed(): void {
 		if (this.meta) this.meta.changedSinceBackup = true
+		this.changeCount++
 	}
 
 	private scheduleCommit(): void {
@@ -607,14 +611,29 @@ export class MemoryStorageClient implements StorageClient {
 
 	// ------------------------------------------------------------ backup and diagnostics
 
-	async exportBackup(): Promise<never> {
+	/** Commits and compacts like the worker; the bytes are the stamped meta as JSON, not a
+	 * database file. The stored meta is not changed. */
+	async exportBackup(): Promise<{ bytes: Uint8Array; exportedAt: number; token: number }> {
 		await this.enter('exportBackup')
-		throw new MemoryStorageError('not-implemented', 'exportBackup')
+		this.commit()
+		for (const sceneId of this.docs.keys()) this.compact(sceneId)
+		const exportedAt = this.now()
+		const stamped = { ...clone(this.meta as ProjectMeta), lastBackupAt: exportedAt }
+		stamped.changedSinceBackup = false
+		return {
+			bytes: new TextEncoder().encode(JSON.stringify(stamped)),
+			exportedAt,
+			token: this.changeCount,
+		}
 	}
 
-	async markBackedUp(): Promise<never> {
+	async markBackedUp(b: { exportedAt: number; token: number }): Promise<void> {
 		await this.enter('markBackedUp')
-		throw new MemoryStorageError('not-implemented', 'markBackedUp')
+		const meta = this.meta as ProjectMeta
+		if (meta.lastBackupAt === null || b.exportedAt >= meta.lastBackupAt) {
+			meta.lastBackupAt = b.exportedAt
+		}
+		if (b.token === this.changeCount) meta.changedSinceBackup = false
 	}
 
 	async stats(): Promise<{
@@ -634,6 +653,23 @@ export class MemoryStorageClient implements StorageClient {
 
 	async check(): Promise<{ ok: boolean; detail: string }> {
 		await this.enter('check')
+		return { ok: true, detail: 'ok' }
+	}
+
+	/** Not a database file: the stored meta as JSON, for tests of the download. */
+	async projectFile(projectId: ProjectId): Promise<Uint8Array> {
+		await this.enter('projectFile', false)
+		if (projectId !== this.projectId || !this.meta) {
+			throw new MemoryStorageError('not-found', `no project ${projectId}`)
+		}
+		return new TextEncoder().encode(JSON.stringify(this.meta))
+	}
+
+	async checkProject(projectId: ProjectId): Promise<{ ok: boolean; detail: string }> {
+		await this.enter('checkProject', false)
+		if (projectId !== this.projectId || !this.meta) {
+			throw new MemoryStorageError('not-found', `no project ${projectId}`)
+		}
 		return { ok: true, detail: 'ok' }
 	}
 }

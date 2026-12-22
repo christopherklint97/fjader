@@ -130,6 +130,22 @@ export async function openDatabase(projectId: ProjectId): Promise<Db> {
 	return toDb(raw(await sqlite(), db, () => util.exportFile(DB_NAME)))
 }
 
+/** The database file and its write-ahead log as stored, without opening the database; null
+ * when the project has no database file. */
+export async function readDatabaseFiles(
+	projectId: ProjectId,
+): Promise<{ main: Uint8Array; wal: Uint8Array | null } | null> {
+	if (!(await databaseExists(projectId))) return null
+	const util = await pool(projectId)
+	const names = util.getFileNames()
+	if (!names.includes(DB_NAME)) return null
+	const wal = `${DB_NAME}-wal`
+	return {
+		main: util.exportFile(DB_NAME),
+		wal: names.includes(wal) ? util.exportFile(wal) : null,
+	}
+}
+
 /** Stores bytes as the project's database file. */
 export async function importDatabase(projectId: ProjectId, bytes: Uint8Array): Promise<void> {
 	const util = await pool(projectId)

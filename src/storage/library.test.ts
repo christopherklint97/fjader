@@ -113,6 +113,7 @@ describe('library', () => {
 			bytes: 4096,
 			updatedAt: 300,
 			schemaVersion: 1,
+			lastBackupAt: null,
 		})
 	})
 

@@ -22,6 +22,15 @@ export interface WorkerEnv {
 	removeProject(projectId: ProjectId): Promise<void>
 	writeFile(projectId: ProjectId, name: string, data: Uint8Array): Promise<void>
 	readFile(projectId: ProjectId, name: string): Promise<Uint8Array | null>
+	/** The project's database file and its write-ahead log, as stored, without opening the
+	 * database; null when the project has no database file. The caller holds the project's lock
+	 * and calls release afterwards. */
+	readDatabaseFiles(
+		projectId: ProjectId,
+	): Promise<{ main: Uint8Array; wal: Uint8Array | null } | null>
+	/** A database held only in memory, from a database file's bytes (the backup export stamps
+	 * its copy in one, package 13). */
+	openInMemory(bytes: Uint8Array): Promise<Db>
 	now(): number
 }
 

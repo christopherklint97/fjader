@@ -45,7 +45,8 @@ export interface Ctx {
 	serial<T>(fn: () => Promise<T>): Promise<T>
 	/** Inside a transaction: sets changed_since_backup (section 5) and counts the change. */
 	markChanged(): Promise<void>
-	/** The change counter for markBackedUp (package 13); starts at 0 in every worker. */
+	/** The change counter for markBackedUp (package 13); starts at a random value in every
+	 * worker, so that only this worker's own tokens can match it. */
 	readonly changes: number
 	/** When the project last changed, for info.json. */
 	readonly lastChangeAt: number

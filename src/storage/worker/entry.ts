@@ -12,6 +12,8 @@ import {
 	databaseExists,
 	importDatabase,
 	openDatabase,
+	openInMemory,
+	readDatabaseFiles,
 	releaseDatabase,
 	removeDatabase,
 } from './sqlite'
@@ -44,6 +46,8 @@ const env: WorkerEnv = {
 	},
 	writeFile,
 	readFile,
+	readDatabaseFiles,
+	openInMemory,
 	now: () => Date.now(),
 }
 

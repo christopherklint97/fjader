@@ -13,7 +13,9 @@ import { WriteQueue } from './queue'
 export class Session implements Ctx {
 	readonly profile: FormatProfile = prose
 	readonly queue: WriteQueue
-	changes = 0
+	/** Starts at a random value, so that a token from an earlier worker (before a restart) does
+	 * not match this worker's count by chance (markBackedUp, package 13). */
+	changes = Math.floor(Math.random() * 2 ** 40)
 	lastChangeAt: number
 	private checkTimer: ReturnType<typeof setTimeout> | null = null
 	private closed = false

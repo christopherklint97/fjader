@@ -6,7 +6,7 @@ import type { StorageEvent } from '../protocol'
 import { type Ctx, DEFAULT_OPTIONS, WithTransfer, type WorkerOptions } from './context'
 import type { WorkerEnv } from './env'
 import { failure, toStorageError } from './errors'
-import { backupHandlers } from './handlers/backup'
+import { backupHandlers, checkProjectFile, readProjectFile } from './handlers/backup'
 import { bookmarkHandlers } from './handlers/bookmarks'
 import { appendUpdate, closeDoc, docHandlers } from './handlers/docs'
 import { openProject } from './handlers/lifecycle'
@@ -70,6 +70,29 @@ export function createWorker(
 			const opened = await openProject({ env, options: opts, emit, serial }, args[0] as never)
 			session = opened.session
 			return opened.meta
+		}
+		if (method === 'projectFile' || method === 'checkProject') {
+			// The raw file of a project, opened or not, or a check of it (docs/specs/13-backup.md).
+			// With the project open here its lock is already held; otherwise the worker takes it
+			// for the read.
+			const projectId = args[0]
+			if (typeof projectId !== 'string' || !/^[\w-]+$/.test(projectId)) {
+				throw failure('invalid', 'the project id must be letters, digits, - and _')
+			}
+			const read = () =>
+				method === 'projectFile'
+					? readProjectFile(env, projectId)
+					: checkProjectFile(env, projectId)
+			if (session?.projectId === projectId) return read()
+			if (session) throw failure('invalid', 'another project is open')
+			started = true
+			const release = await env.lock(projectId, () => emit({ type: 'lock-waiting' }))
+			try {
+				return await read()
+			} finally {
+				await env.release(projectId).catch(() => {})
+				release()
+			}
 		}
 		const current = session
 		if (!current) throw failure('invalid', 'no project is open')

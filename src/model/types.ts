@@ -85,4 +85,6 @@ export interface ProjectInfo {
 	bytes: number
 	updatedAt: number
 	schemaVersion: number
+	/** meta.last_backup_at (package 13); absent in files written before it. */
+	lastBackupAt: number | null
 }

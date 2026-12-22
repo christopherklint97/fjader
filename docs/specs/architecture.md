@@ -303,12 +303,12 @@ Everything is in the Origin Private File System under one root directory:
 fjader/
   projects/
     <projectId>/
-      info.json               { id, title, words, bytes, updatedAt, schemaVersion }
+      info.json               { id, title, words, bytes, updatedAt, schemaVersion, lastBackupAt }
       db/                     directory owned by the SQLite storage layer
       pre-migration.fjader    copy of the database before the last migration, if any
 ```
 
-`info.json` exists so that the list of projects, and each project's size in the storage settings, can be shown without opening any database (opening one would take its lock): the main thread lists `projects/` and reads each `info.json`. `bytes` is the database's page count times its page size when the file was written. The storage worker rewrites it when the project is opened, renamed, flushed on hide, and closed. Rejected: a shared index database, which the storage layer cannot open from two tabs at once.
+`info.json` exists so that the list of projects, and each project's size in the storage settings, can be shown without opening any database (opening one would take its lock): the main thread lists `projects/` and reads each `info.json`. `bytes` is the database's page count times its page size when the file was written; `lastBackupAt` is the project's `last_backup_at` (null if never backed up), for the storage settings. The storage worker rewrites it when the project is opened, renamed, flushed on hide, recorded as backed up (`markBackedUp`), and closed. Rejected: a shared index database, which the storage layer cannot open from two tabs at once.
 
 ### 6.2 SQLite configuration
 
@@ -405,6 +405,14 @@ export interface StorageClient {
   markBackedUp(b: { exportedAt: number; token: number }): Promise<void>   // after the file was saved
   stats(): Promise<{ bytes: number; freeBytes: number; schemaVersion: number; sqliteVersion: string }>
   check(): Promise<{ ok: boolean; detail: string }>
+  // The database file as stored, without opening it: committed write-ahead-log frames are
+  // applied to a copy of the main file. For the error screens (section 12) of a project that will
+  // not open; takes the project's locks like open() when it is not open in this client.
+  projectFile(projectId: ProjectId): Promise<Uint8Array>
+  // PRAGMA quick_check on a project, open here or not; one that is not open is checked on a copy
+  // of its file in memory, so it is neither opened, migrated nor written. Both reject with `io`
+  // at once when another tab or window has the project.
+  checkProject(projectId: ProjectId): Promise<{ ok: boolean; detail: string }>
 }
 
 export interface StoredDoc { sceneId: SceneId; state: Uint8Array; updates: Uint8Array[]; lastSeq: number }
@@ -412,7 +420,7 @@ export interface NewNode extends NodeRow { state?: Uint8Array }   // state: init
 export interface BackupExport {
   bytes: Uint8Array      // the database file, stamped with last_backup_at = exportedAt (section 12)
   exportedAt: number
-  token: number          // the worker's change counter at export time
+  token: number          // the worker's change counter at export time; it starts at a random value, so a token from an earlier worker never matches
 }
 
 export type StorageEvent =

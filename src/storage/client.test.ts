@@ -219,6 +219,41 @@ describe('client', () => {
 	})
 })
 
+describe('projectFile (package 13)', () => {
+	test('with no project open, a worker of its own reads the file and ends', async () => {
+		await client.open({ projectId: 'p1', create: { title: 'T', lang: 'en' } })
+		await client.close()
+		const before = spawned.length
+		const bytes = await client.projectFile('p1')
+		expect(new TextDecoder().decode(bytes.subarray(0, 15))).toBe('SQLite format 3')
+		expect(spawned.length).toBe(before + 1)
+		// The client is free again: a project opens afterwards.
+		await client.open({ projectId: 'p1' })
+		expect(await client.projectFile('p1')).toEqual(bytes)
+		const other = await client.projectFile('p2').catch((e: StorageRequestError) => e.code)
+		expect(other).toBe('invalid')
+	})
+
+	test('a missing project rejects with not-found and leaves the client free', async () => {
+		const code = await client.projectFile('none').catch((e: StorageRequestError) => e.code)
+		expect(code).toBe('not-found')
+		await client.open({ projectId: 'p1', create: { title: 'T', lang: 'en' } })
+	})
+
+	test('checkProject: a closed project in a worker of its own, the open one in its worker', async () => {
+		await client.open({ projectId: 'p1', create: { title: 'T', lang: 'en' } })
+		await client.close()
+		const before = spawned.length
+		expect(await client.checkProject('p1')).toEqual({ ok: true, detail: 'ok' })
+		expect(spawned.length).toBe(before + 1)
+		await client.open({ projectId: 'p1' })
+		expect(await client.checkProject('p1')).toEqual({ ok: true, detail: 'ok' })
+		expect(spawned.length).toBe(before + 2)
+		const other = await client.checkProject('p2').catch((e: StorageRequestError) => e.code)
+		expect(other).toBe('invalid')
+	})
+})
+
 describe('restart (18)', () => {
 	test('restart() rejects pending requests with io, emits restarted, re-sent updates are stored once', async () => {
 		const typist = await openScene()

@@ -67,6 +67,17 @@ export const budgets = {
 	exportFixture: same(10_000),
 	/** Longest main-thread task during that export. */
 	exportLongestTask: same(100),
+	backup: {
+		/** Export the test project as a backup, from choosing "Export backup" to the bytes handed to
+		 * saveFile, in both engines (docs/specs/13-backup.md; not in the plan). */
+		export: same(2000),
+		/** Restore that backup, from choosing the file to the project listed. */
+		restore: same(3000),
+		/** The backup file's size, in MB. */
+		sizeMb: same(12),
+		/** Longest main-thread task during the export or the restore. */
+		longestTask: same(100),
+	},
 	/** Typing lost if the app is killed. */
 	typingLost: same(1000),
 } as const satisfies Record<string, Budget | Record<string, Budget>>

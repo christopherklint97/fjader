@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { EditorPanes } from '../editor/EditorPanes'
 import { BackupMenuItems } from '../features/backup/BackupMenuItems'
+import { BackupReminder } from '../features/backup/BackupReminder'
 import { ExportMenuItem } from '../features/export/ExportMenuItem'
 import { FindBar } from '../features/find/FindBar'
 import { NavigationControls } from '../features/navigation/NavigationControls'
@@ -121,6 +122,7 @@ export function ProjectScreen({ projectId }: { projectId: string }) {
 						message={state.message}
 						back
 						onRetry={() => setAttempt((n) => n + 1)}
+						projectId={projectId}
 					/>
 				) : null}
 			</main>
@@ -202,6 +204,7 @@ function OpenProject() {
 				</Menu>
 			</TopBar>
 			<NotSavingNotice />
+			<BackupReminder />
 			<div className="fj-project">
 				{narrow ? (
 					<Sheet open={treeOpen} onClose={() => setTreeOpen(false)} title={t('project.scenes')}>

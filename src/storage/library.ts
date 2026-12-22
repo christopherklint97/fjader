@@ -33,7 +33,7 @@ async function projectsDir(
 
 /** A project whose info.json cannot be read is still listed, so that it is never lost from view. */
 function placeholder(id: ProjectId): ProjectInfo {
-	return { id, title: '', words: 0, bytes: 0, updatedAt: 0, schemaVersion: 0 }
+	return { id, title: '', words: 0, bytes: 0, updatedAt: 0, schemaVersion: 0, lastBackupAt: null }
 }
 
 async function readInfo(dir: FileSystemDirectoryHandle, id: ProjectId): Promise<ProjectInfo> {
@@ -47,6 +47,10 @@ async function readInfo(dir: FileSystemDirectoryHandle, id: ProjectId): Promise<
 			bytes: Number(info.bytes) || 0,
 			updatedAt: Number(info.updatedAt) || 0,
 			schemaVersion: Number(info.schemaVersion) || 0,
+			lastBackupAt:
+				typeof info.lastBackupAt === 'number' && Number.isFinite(info.lastBackupAt)
+					? info.lastBackupAt
+					: null,
 		}
 	} catch {
 		return placeholder(id)
