@@ -150,10 +150,6 @@ for (const mode of ['script', 'native'] as const) {
 		for (const width of ['300px', '']) {
 			const text = await page.evaluate(() => window.editor.markFirstBlock())
 			expect(text.length).toBeGreaterThan(0)
-			console.log(
-				`before ${width || 'full'}:`,
-				await page.evaluate(() => window.editor.describeFirstBlock()),
-			)
 			await page.evaluate((width) => {
 				;(document.getElementById('host') as HTMLElement).style.width = width
 			}, width)

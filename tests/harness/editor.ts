@@ -35,6 +35,23 @@ const blocks = () =>
 			: [el],
 	)
 
+/** A block named by its scene (or folder) and its index in the editor: ProseMirror redraws its own
+ * DOM, so neither an attribute nor an element reference would survive. */
+const keyOf = (el: HTMLElement): string => {
+	const parent = el.parentElement
+	if (parent?.classList.contains('ProseMirror')) {
+		const slot = el.closest<HTMLElement>('.slot')
+		return `${slot?.dataset.sceneId}#${[...parent.children].indexOf(el)}`
+	}
+	return el.dataset.sceneId ?? `folder:${el.dataset.nodeId}`
+}
+let marked: string | null = null
+
+const firstBlock = (): HTMLElement | undefined => {
+	const top = scroller().getBoundingClientRect().top
+	return blocks().find((b) => b.getBoundingClientRect().bottom > top + 0.5)
+}
+
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 
 const editor = {
@@ -168,30 +185,25 @@ const editor = {
 
 	/** Marks the first block in the viewport and returns its text. */
 	markFirstBlock(): string {
-		const top = scroller().getBoundingClientRect().top
-		for (const el of host.querySelectorAll('[data-first]')) el.removeAttribute('data-first')
-		const first = blocks().find((b) => b.getBoundingClientRect().bottom > top + 0.5)
-		if (!first) return ''
-		first.dataset.first = 'true'
-		return first.textContent ?? ''
+		const first = firstBlock()
+		marked = first ? keyOf(first) : null
+		return first?.textContent ?? ''
 	},
 
 	/** Whether the marked block is still the first in the viewport. */
 	firstBlockIsMarked(): boolean {
-		const top = scroller().getBoundingClientRect().top
-		const first = blocks().find((b) => b.getBoundingClientRect().bottom > top + 0.5)
-		return first?.dataset.first === 'true'
+		const first = firstBlock()
+		return marked !== null && first !== undefined && keyOf(first) === marked
 	},
 
 	/** The first block in the viewport and the marked one, for failure messages. */
 	describeFirstBlock(): string {
 		const top = scroller().getBoundingClientRect().top
-		const describe = (el: Element | null | undefined) => {
+		const describe = (el: Element | undefined) => {
 			if (!el) return null
 			const r = el.getBoundingClientRect()
 			return {
-				tag: el.tagName,
-				scene: el.closest<HTMLElement>('.slot')?.dataset.sceneId ?? null,
+				key: keyOf(el as HTMLElement),
 				top: Math.round(r.top - top),
 				height: Math.round(r.height),
 				text: (el.textContent ?? '').slice(0, 30),
@@ -200,16 +212,16 @@ const editor = {
 		return JSON.stringify({
 			scrollTop: scroller().scrollTop,
 			width: scroller().clientWidth,
-			first: describe(blocks().find((b) => b.getBoundingClientRect().bottom > top + 0.5)),
-			marked: describe(host.querySelector('[data-first]')),
+			first: describe(firstBlock()),
+			marked: describe(blocks().find((b) => keyOf(b) === marked)),
 		})
 	},
 
 	/** The marked block's distance from the viewport's top, in px. */
 	markedTop(): number | null {
-		const marked = host.querySelector('[data-first]')
-		if (!marked) return null
-		return marked.getBoundingClientRect().top - scroller().getBoundingClientRect().top
+		const element = blocks().find((b) => keyOf(b) === marked)
+		if (!element) return null
+		return element.getBoundingClientRect().top - scroller().getBoundingClientRect().top
 	},
 
 	/** The scene holding the DOM selection and whether the caret is inside the viewport. */

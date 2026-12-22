@@ -23,6 +23,10 @@ export interface Anchor {
 	element: Element
 	top: number
 	height: number
+	/** For a block inside an editor: the editor and the block's index. ProseMirror may redraw the
+	 * block (a decoration, a remote edit), so restore looks it up again by index. */
+	editor?: Element
+	index?: number
 }
 
 /** The children of the scroller's content column that intersect the viewport. The column is the
@@ -61,8 +65,13 @@ function at(element: Element, viewTop: number): Anchor {
 /** Puts anchor.element back where it was. When the element was cut by the top edge and its height
  * has changed, the same fraction of it stays above the edge. */
 function restore(scroller: HTMLElement, anchor: Anchor): void {
-	if (!anchor.element.isConnected) return
-	const now = at(anchor.element, scroller.getBoundingClientRect().top)
+	const element = anchor.element.isConnected
+		? anchor.element
+		: anchor.editor?.isConnected && anchor.index !== undefined
+			? anchor.editor.children[anchor.index]
+			: undefined
+	if (!element) return
+	const now = at(element, scroller.getBoundingClientRect().top)
 	let target = anchor.top
 	if (anchor.top < 0 && anchor.height > 0 && now.height !== anchor.height) {
 		target = (anchor.top * now.height) / anchor.height
@@ -103,8 +112,9 @@ export function captureAnchor(scroller: HTMLElement): Anchor | null {
 	const editor = first.firstElementChild
 	if (editor?.classList.contains('ProseMirror')) {
 		const blocks = editor.children
-		const block = blocks[firstBelow(blocks, viewTop)]
-		if (block) return at(block, viewTop)
+		const index = firstBelow(blocks, viewTop)
+		const block = blocks[index]
+		if (block) return { ...at(block, viewTop), editor, index }
 	}
 	return at(first, viewTop)
 }
