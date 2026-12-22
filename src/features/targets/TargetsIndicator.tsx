@@ -101,8 +101,9 @@ export function TargetsView({ project, pane }: { project: Stores; pane: EditorPa
 
 	const [announcement, setAnnouncement] = useState('')
 	const announcer = useRef(createAnnouncer())
+	const primed = useRef(false)
 	useEffect(() => {
-		const timer = setTimeout(() => {
+		const check = () => {
 			const message = announcer.current.next({
 				total,
 				targetWords,
@@ -111,7 +112,15 @@ export function TargetsView({ project, pane }: { project: Stores; pane: EditorPa
 				day: row?.day ?? null,
 			})
 			if (message) setAnnouncement(message)
-		}, SETTLE_MS)
+		}
+		// The state at opening is the baseline at once, so that a target crossed within the first
+		// settle time is still announced.
+		if (!primed.current) {
+			primed.current = true
+			check()
+			return
+		}
+		const timer = setTimeout(check, SETTLE_MS)
 		return () => clearTimeout(timer)
 	}, [total, targetWords, today, targetDaily, row])
 	// Cleared on its own clock, so that a later change cannot leave it in the region, where the
