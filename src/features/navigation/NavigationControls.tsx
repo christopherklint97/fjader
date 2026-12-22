@@ -1,11 +1,11 @@
 // Back, forward, quick open and bookmarks, in the top bar (docs/specs/10-navigation.md).
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react'
 import { t } from '../../i18n'
+import { whenIdle } from '../../platform/idle'
 import { shortcutLabel, useShortcut } from '../../platform/shortcuts'
 import { useProject } from '../../project'
 import { BookmarksMenu } from './BookmarksMenu'
 import { Icon } from './Icon'
-import { whenIdle } from './idle'
 import { recentScenes } from './recent'
 import './navigation.css'
 
