@@ -21,7 +21,7 @@ import { Menu, MenuItem } from '../ui/Menu'
 import { openPanel, type PanelName, usePanel } from '../ui/panels'
 import { Sheet } from '../ui/Sheet'
 import { showToast } from '../ui/Toast'
-import { projectsClosed, trackClose } from './closing'
+import { closeProject, projectsClosed, takeKept, trackClose } from './closing'
 import { clearLastProject, setLastProject } from './last-project'
 import { newProjectFor, projectCreated } from './new-project'
 import { routeHref } from './route'
@@ -41,10 +41,22 @@ export function ProjectScreen({ projectId }: { projectId: string }) {
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: attempt reopens on "Try again".
 	useEffect(() => {
+		const leave = (project: Project) => {
+			// Leaving the project (not the page) means none is open at the next start.
+			clearLastProject(projectId)
+			closeProject(project)
+		}
+		// A project whose close could not save everything is still open: show it again.
+		const kept = takeKept(projectId)
+		if (kept) {
+			setLastProject(projectId)
+			setState({ kind: 'open', project: kept })
+			return () => leave(kept)
+		}
 		const controller = new AbortController()
 		let project: Project | null = null
 		setState({ kind: 'opening' })
-		projectsClosed()
+		const settled = projectsClosed()
 			.then(() =>
 				openProject(projectId, newProjectFor(projectId), {
 					signal: controller.signal,
@@ -53,10 +65,8 @@ export function ProjectScreen({ projectId }: { projectId: string }) {
 			)
 			.then(
 				(opened) => {
-					if (controller.signal.aborted) {
-						trackClose(opened.close())
-						return
-					}
+					// Abandoned just as it opened: settled (tracked below) waits for the close.
+					if (controller.signal.aborted) return opened.close()
 					project = opened
 					projectCreated(projectId)
 					setLastProject(projectId)
@@ -73,11 +83,9 @@ export function ProjectScreen({ projectId }: { projectId: string }) {
 			)
 		return () => {
 			controller.abort()
-			// Leaving the project (not the page) means none is open at the next start.
-			if (project) {
-				clearLastProject(projectId)
-				trackClose(project.close())
-			}
+			if (project) leave(project)
+			// An open still running is closing too: the library and the next open wait for it.
+			else trackClose(settled)
 		}
 	}, [projectId, attempt])
 

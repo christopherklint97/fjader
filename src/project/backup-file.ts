@@ -7,6 +7,10 @@
 // SQLite file format (https://www.sqlite.org/fileformat2.html): the header, the schema table, and
 // the `meta` table's b-tree, with overflow pages. It never writes and never runs SQL; storage
 // still checks the whole file when it imports it.
+//
+// A crafted file must not make it slow: every page is read at most once (b-tree and overflow pages
+// alike), cell pointers must lie inside their page, and the payload read in all is at most the
+// file's size, which a valid file never exceeds since each byte belongs to at most one cell.
 
 export type BackupProblem = 'not-backup' | 'newer'
 
@@ -38,6 +42,10 @@ class Reader {
 	readonly pageSize: number
 	readonly usable: number
 	readonly pageCount: number
+	/** Pages already read as b-tree or overflow pages: a page used twice is damage. */
+	private readonly pagesRead = new Set<number>()
+	/** Payload bytes read so far. */
+	private payloadRead = 0
 
 	constructor(readonly bytes: Uint8Array) {
 		if (bytes.length < 100) fail('the file is too short to be a database')
@@ -51,6 +59,8 @@ class Reader {
 			fail('the database header is damaged')
 		}
 		this.usable = this.pageSize - (bytes[20] ?? 0)
+		// The format's minimum usable size; below it the payload formulas go wrong.
+		if (this.usable < 480) fail('the database header is damaged')
 		if (this.view.getUint32(56) > 1) fail('the database is not UTF-8')
 		this.pageCount = Math.floor(bytes.length / this.pageSize)
 		// The page count in the header is valid when the change counter matches the
@@ -99,27 +109,34 @@ class Reader {
 		return [value, 9]
 	}
 
-	/** The full payload of a cell whose local part starts at `at`. */
-	payload(at: number, size: number, leafTable: boolean): Uint8Array {
+	/** Marks a page as read; a page read twice means a cycle or shared pages. */
+	private claim(page: number): number {
+		if (this.pagesRead.has(page)) fail(`page ${page} is used twice`)
+		this.pagesRead.add(page)
+		return this.pageStart(page)
+	}
+
+	/** The full payload of a cell whose local part starts at `at`, in a page ending at `end`. */
+	payload(at: number, size: number, leafTable: boolean, end: number): Uint8Array {
+		this.payloadRead += size
+		if (this.payloadRead > this.bytes.length) fail('the cells are larger than the file')
 		const u = this.usable
 		const max = leafTable ? u - 35 : Math.floor(((u - 12) * 64) / 255) - 23
 		if (size <= max) {
-			if (at + size > this.bytes.length) fail('read past the end of the file')
+			if (at + size > end) fail('a cell runs past its page')
 			return this.bytes.subarray(at, at + size)
 		}
 		const min = Math.floor(((u - 12) * 32) / 255) - 23
 		const k = min + ((size - min) % (u - 4))
 		const local = k <= max ? k : min
 		const out = new Uint8Array(size)
-		if (at + local + 4 > this.bytes.length) fail('read past the end of the file')
+		if (at + local + 4 > end) fail('a cell runs past its page')
 		out.set(this.bytes.subarray(at, at + local))
 		let filled = local
 		let next = this.u32(at + local)
-		const seen = new Set<number>()
 		while (filled < size) {
-			if (next === 0 || seen.has(next)) fail('an overflow chain is damaged')
-			seen.add(next)
-			const start = this.pageStart(next)
+			if (next === 0) fail('an overflow chain is damaged')
+			const start = this.claim(next)
 			const take = Math.min(size - filled, u - 4)
 			out.set(this.bytes.subarray(start + 4, start + 4 + take), filled)
 			filled += take
@@ -131,20 +148,27 @@ class Reader {
 	/** Every record of the b-tree rooted at `root`, in key order. */
 	records(root: number): Value[][] {
 		const rows: Value[][] = []
-		const seen = new Set<number>()
 		const visit = (page: number) => {
-			if (seen.has(page)) fail('the b-tree has a cycle')
-			seen.add(page)
-			const base = this.pageStart(page)
+			const base = this.claim(page)
+			const end = base + this.usable
 			const header = page === 1 ? base + 100 : base
 			const type = this.u8(header)
 			const interior = type === 2 || type === 5
 			if (![2, 5, 10, 13].includes(type)) fail(`page ${page} is not a b-tree page`)
 			const cells = this.u16(header + 3)
 			const pointers = header + (interior ? 12 : 8)
+			const cellsFrom = pointers + 2 * cells - base
+			if (base + cellsFrom > end) fail(`page ${page} lists more cells than fit`)
+			const offsets = new Set<number>()
 			for (let i = 0; i < cells; i++) {
-				let at = base + this.u16(pointers + 2 * i)
+				const offset = this.u16(pointers + 2 * i)
+				if (offset < cellsFrom || offset >= this.usable || offsets.has(offset)) {
+					fail(`page ${page} has a damaged cell pointer`)
+				}
+				offsets.add(offset)
+				let at = base + offset
 				if (interior) {
+					if (at + 4 > end) fail('a cell runs past its page')
 					visit(this.u32(at))
 					at += 4
 					if (type === 5) continue // table interior cells hold only a rowid
@@ -152,7 +176,7 @@ class Reader {
 				const [size, sizeLength] = this.varint(at)
 				at += sizeLength
 				if (type === 13) at += this.varint(at)[1] // the rowid
-				rows.push(this.record(this.payload(at, size, type === 13)))
+				rows.push(this.record(this.payload(at, size, type === 13, end)))
 			}
 			if (interior) visit(this.u32(header + 8))
 		}

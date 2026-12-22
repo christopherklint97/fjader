@@ -7,7 +7,7 @@ The main-thread state that every feature reads and writes (the four stores of `a
 ## User-visible behaviour
 
 - **Library.** On first start the writer sees an empty library with "New project". Creating a project asks for a title and a language (preset to the browser's language) and opens it. The library lists projects by most recent change with title, word count and date. Each project can be opened, renamed, and deleted after a confirmation that names the project. "Restore from backup" takes a `.fjader` file and adds it to the library as a separate project named "<title> (restored <date>)"; it never replaces an existing project. The restored project keeps the last backup date stored in the file, which is when that backup was made. A file that is not a Fjäder backup, or one made by a newer version of the app, is refused with a message that says which.
-- **Start.** Starting the app opens the project that was open last, at the last caret position. If there is none, the library opens.
+- **Start.** Starting the app opens the project that was open last, at the last caret position. If there is none, the library opens. Only a project left open when the app was closed counts: `fjader.lastProject` is cleared when the writer leaves the project (back to the library, "Close project") or deletes it.
 - **Project screen.** A top bar with the project title, a save indicator ("Saved", "Saving…", or an error), and a menu with "Close project". The text area is empty until package 05.
 - **Saving.** The save shortcut flushes storage and shows "All changes saved". There is no manual save otherwise.
 - **Second tab.** Opening a project that is open elsewhere shows "This project is open in another tab or window. It will open here when you close it there."
@@ -85,9 +85,8 @@ Rules:
 - `SceneStore.drop(sceneIds)` (documents destroyed and held updates dropped, before a purge) and `destroy()`.
 - `Navigator.subscribe(listener)`: called after `goTo`, `back` and `forward`, so that back and forward buttons can follow `canGoBack` and `canGoForward`.
 - `createProject(storage, meta, options)` in `src/project/project.ts` builds the four stores over a storage client that is already open; `openProject` calls it, and unit tests call it with the memory client.
-- `openProject(id, create?, options?)`: the optional third argument takes the client to use, an `onLockWaiting` callback (for the second-tab notice) and an `AbortSignal` (leaving the screen while waiting for the lock closes the client).
+- `openProject(id, create?, options?)`: the optional third argument takes the client to use, an `onLockWaiting` callback (for the second-tab notice) and an `AbortSignal` (leaving the screen while waiting for the lock closes the client). An abandoned open rejects only once what it opened is closed; the screen counts it as a project being closed, so the library and the next open wait for it.
 - `ui/Menu.tsx` (a menu behind a button, on the `popover` attribute) and `MenuItem`, which the project menu items of packages 13 and 14 render. `ui/Dialog.tsx` focuses an element marked `data-autofocus` when it opens.
-- `fjader.lastProject` is cleared when the writer leaves the project (back to the library, "Close project") or deletes it, so that only a project left open when the app was closed opens at the next start.
 
 **Screens and regions**, in `src/app/`:
 
@@ -105,7 +104,10 @@ Rules:
   | side panel (bottom sheet when narrow) | `features/search/SearchPanel.tsx`, `features/snapshots/SnapshotsPanel.tsx` | 09, 11 |
   | project menu items | `features/export/ExportMenuItem.tsx`, `features/backup/BackupMenuItems.tsx` | 14, 13 |
 
-- `app/StorageErrorScreen.tsx` and `app/SaveIndicator.tsx`.
+- `app/StorageErrorScreen.tsx` and `app/SaveIndicator.tsx`. A lasting storage failure while a project is open (`SaveProblem` `storage`: `corrupt` or `quota`) shows the "not being saved" notice with that failure's explanation and the download of the text in memory.
+- Leaving a project whose `close()` rejects (changes still held, or saving stopped) does not lose them: the project stays open in the page (`app/closing.ts`), the library shows "Changes to “<title>” could not be saved" with "Download your text", "Open project" (which shows the same project again) and "Discard changes" (`close({ discard: true })`).
+- The raw database download that section 12 lists for `corrupt`, `migration-failed` and `newer-schema` is not in this package: it needs a storage method that reads the project's file without opening it, which belongs with the backup export. Package 13 adds it to the storage client and a "Download the project file" action to `StorageErrorScreen`; until then those screens offer restore from a backup (and, for `newer-schema`, updating).
+- "Restore from backup" refuses a file over 512 MB before reading it (storage imports from bytes in memory). Deleting tells a project open elsewhere (its Web Locks are held) from a failure to remove it.
 
 ## Contracts consumed
 

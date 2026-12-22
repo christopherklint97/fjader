@@ -30,6 +30,33 @@ function project(
 	})
 }
 
+/** A SQLite varint. */
+function varint(value: number): number[] {
+	const groups: number[] = []
+	do {
+		groups.unshift(value % 128)
+		value = Math.floor(value / 128)
+	} while (value > 0)
+	return groups.map((g, i) => (i < groups.length - 1 ? g | 0x80 : g))
+}
+
+/** Page 1's layout: its cell count, its first pointer's place, and where its free space starts. */
+function firstPage(bytes: Uint8Array) {
+	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+	expect(bytes[100]).toBe(13) // a leaf table page
+	const cells = view.getUint16(103)
+	return { view, cells, pointers: 108, free: 108 + 2 * cells + 16 }
+}
+
+/** Points page 1's first cell at a crafted leaf-table cell written in its free space. */
+function craftCell(bytes: Uint8Array, cell: number[]): Uint8Array {
+	const copy = bytes.slice()
+	const { view, pointers, free } = firstPage(copy)
+	copy.set(cell, free)
+	view.setUint16(pointers, free)
+	return copy
+}
+
 function problem(bytes: Uint8Array): string {
 	try {
 		readBackupInfo(bytes, 1)
@@ -79,5 +106,48 @@ describe('readBackupInfo', () => {
 			db.run("INSERT INTO meta VALUES ('format', 'fjader-project'), ('title', 'Rowid')")
 		})
 		expect(readBackupInfo(bytes, 1).title).toBe('Rowid')
+	})
+
+	describe('crafted files fail fast', () => {
+		test('a cell claiming a payload larger than the file', () => {
+			const bytes = project()
+			const crafted = craftCell(bytes, [...varint(200_000_000), 1, 2, 0, 0, 0, 2])
+			expect(() => readBackupInfo(crafted, 1)).toThrow('the cells are larger than the file')
+		})
+
+		test('repeated cell pointers', () => {
+			const bytes = project().slice()
+			const { view, pointers, cells } = firstPage(bytes)
+			expect(cells).toBeGreaterThan(1)
+			view.setUint16(pointers + 2, view.getUint16(pointers))
+			expect(() => readBackupInfo(bytes, 1)).toThrow('page 1 has a damaged cell pointer')
+		})
+
+		test('more cell pointers than fit in the page', () => {
+			const bytes = project().slice()
+			firstPage(bytes).view.setUint16(103, 0xffff)
+			expect(() => readBackupInfo(bytes, 1)).toThrow('page 1 lists more cells than fit')
+		})
+
+		test('an overflow chain that loops', () => {
+			const bytes = project({ rows: 2000 }).slice()
+			const view = new DataView(bytes.buffer)
+			const usable = view.getUint16(16)
+			const last = bytes.length / usable
+			// The last page's next-page pointer names itself.
+			view.setUint32((last - 1) * usable, last)
+			// A payload whose local part is the minimum, followed by the first overflow page.
+			const local = Math.floor(((usable - 12) * 32) / 255) - 23
+			const size = local + 3 * (usable - 4)
+			const head = [last >>> 24, (last >>> 16) & 0xff, (last >>> 8) & 0xff, last & 0xff]
+			const cell = [...varint(size), 1, ...new Array(local).fill(0), ...head]
+			expect(() => readBackupInfo(craftCell(bytes, cell), 1)).toThrow(`page ${last} is used twice`)
+		})
+
+		test('a usable page size below 480', () => {
+			const bytes = project({ pageSize: 512 }).slice()
+			bytes[20] = 64
+			expect(() => readBackupInfo(bytes, 1)).toThrow('the database header is damaged')
+		})
 	})
 })

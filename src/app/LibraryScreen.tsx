@@ -1,23 +1,32 @@
 // The library (docs/specs/04-project-state.md, "Library"): every stored project, most recently
 // changed first, with "New project", "Restore from backup", and rename and delete per project.
-import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
+import {
+	type FormEvent,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from 'react'
 import { StorageSettingsEntry } from '../features/backup/StorageSettingsEntry'
 import { ImportEntry } from '../features/import/ImportEntry'
 import { t } from '../i18n'
-import type { ProjectInfo } from '../model/types'
+import type { ProjectId, ProjectInfo } from '../model/types'
 import { BackupFileError, readBackupInfo } from '../project/backup-file'
 import { errorCode } from '../project/store'
-import { createStorageClient } from '../storage/client'
+import { clientLockName, createStorageClient } from '../storage/client'
 import { deleteProject, listProjects, newProjectId } from '../storage/library'
 import type { StorageErrorCode } from '../storage/protocol'
+import { lockName } from '../storage/worker/env'
 import { latestVersion, MIGRATIONS } from '../storage/worker/migrate'
 import { Dialog } from '../ui/Dialog'
 import { Menu, MenuItem } from '../ui/Menu'
 import { showToast } from '../ui/Toast'
-import { projectsClosed } from './closing'
+import { discardKept, keptProjects, projectsClosed, subscribeKept } from './closing'
 import { clearLastProject } from './last-project'
 import { languageOptions, requestNewProject } from './new-project'
 import { routeHref } from './route'
+import { downloadText } from './SaveIndicator'
 import { StorageErrorScreen } from './StorageErrorScreen'
 import { TopBar } from './TopBar'
 
@@ -31,6 +40,19 @@ type Open =
 	| { kind: 'rename'; project: ProjectInfo }
 	| { kind: 'delete'; project: ProjectInfo }
 	| null
+
+/** Restore reads the whole file into memory (storage imports it from bytes); above this size it
+ * refuses before reading, rather than risk the tab running out of memory. */
+export const MAX_RESTORE_MB = 512
+
+/** Whether a tab or window holds or waits for the project's locks. */
+async function inUse(id: ProjectId): Promise<boolean> {
+	const state = await navigator.locks?.query?.()
+	const names = [clientLockName(id), lockName(id)]
+	return [...(state?.held ?? []), ...(state?.pending ?? [])].some((lock) =>
+		names.includes(lock.name ?? ''),
+	)
+}
 
 const words = new Intl.NumberFormat()
 const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
@@ -137,10 +159,13 @@ export function LibraryScreen() {
 			await deleteProject(project.id)
 			clearLastProject(project.id)
 		} catch (error) {
+			// deleteProject rejects with io both when the project is open somewhere and when
+			// removing it fails; the locks tell the two apart.
+			const elsewhere = errorCode(error) === 'io' && (await inUse(project.id).catch(() => false))
 			setProblem(
-				errorCode(error) === 'io'
+				elsewhere
 					? t('library.openElsewhere')
-					: t('library.failed', { message: message(error) }),
+					: t('library.deleteFailed', { message: message(error) }),
 			)
 		}
 		await reload()
@@ -150,6 +175,10 @@ export function LibraryScreen() {
 		setProblem(null)
 		setRestoring(true)
 		try {
+			if (file.size > MAX_RESTORE_MB * 1024 * 1024) {
+				setProblem(t('library.tooLarge', { size: MAX_RESTORE_MB }))
+				return
+			}
 			const bytes = new Uint8Array(await file.arrayBuffer())
 			// The title is read here, before storage sees the file, so that the restored project
 			// gets its new name at import and the rename does not count as a change since the
@@ -200,6 +229,7 @@ export function LibraryScreen() {
 				<div className="fj-library__problem" role="alert">
 					{problem ? <p>{problem}</p> : null}
 				</div>
+				<KeptProjects />
 				{listing.kind === 'loading' ? (
 					<p className="fj-library__loading">{t('library.loading')}</p>
 				) : null}
@@ -405,5 +435,45 @@ function RenameDialog({
 				</div>
 			</form>
 		</Dialog>
+	)
+}
+
+/** Projects left open because their changes could not be saved (closing.ts): the writer
+ * downloads the text, goes back to the project, or discards the changes. */
+function KeptProjects() {
+	const kept = useSyncExternalStore(subscribeKept, keptProjects, keptProjects)
+	if (kept.length === 0) return null
+	return (
+		<div className="fj-kept">
+			{kept.map((project) => {
+				const { projectId, title } = project.store.meta()
+				return (
+					<div key={projectId} className="fj-notsaving" role="alert">
+						<p className="fj-notsaving__body">
+							{t('library.unsaved', { title: title || t('library.untitled') })}
+						</p>
+						<div className="fj-actions">
+							<button
+								type="button"
+								className="fj-button fj-button--primary"
+								onClick={() => downloadText(project)}
+							>
+								{t('notSaving.download')}
+							</button>
+							<a className="fj-button" href={routeHref({ screen: 'project', projectId })}>
+								{t('library.unsavedOpen')}
+							</a>
+							<button
+								type="button"
+								className="fj-button fj-button--danger"
+								onClick={() => void discardKept(projectId)}
+							>
+								{t('library.unsavedDiscard')}
+							</button>
+						</div>
+					</div>
+				)
+			})}
+		</div>
 	)
 }

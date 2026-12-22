@@ -63,7 +63,7 @@ export function StorageErrorScreen({
 		)
 	}
 	return (
-		<section className="fj-problem" data-code={code ?? 'io'}>
+		<section className="fj-problem" role="alert" data-code={code ?? 'io'}>
 			<Heading className="fj-problem__title">{t(title)}</Heading>
 			<p className="fj-problem__body">{t(body, { message })}</p>
 			{actions.length > 0 ? <div className="fj-actions">{actions}</div> : null}

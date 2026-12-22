@@ -62,8 +62,9 @@ export async function openProject(
 			performance.mark(PROJECT_OPEN_MARK)
 			return project
 		} catch (error) {
-			// Abandoned while the tree loads: close the project once it exists.
-			void building
+			// Abandoned while the tree loads: close the project once it exists, before rejecting,
+			// so that whoever waits for this open finds the project closed.
+			await building
 				.then(
 					(project) => project.close(),
 					() => storage.close(),

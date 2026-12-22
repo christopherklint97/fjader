@@ -24,6 +24,11 @@ export const en = {
 	'library.newerBackup': 'This backup was made with a newer version of Fjäder.',
 	'library.restoreFailed': 'The backup could not be restored: {message}',
 	'library.openElsewhere': 'This project is open in another tab or window. Close it there first.',
+	'library.deleteFailed': 'The project could not be deleted: {message}',
+	'library.tooLarge': 'This file is too large to restore here (over {size} MB).',
+	'library.unsaved': 'Changes to “{title}” could not be saved. The project is still open here.',
+	'library.unsavedOpen': 'Open project',
+	'library.unsavedDiscard': 'Discard changes',
 	'library.failed': 'That did not work: {message}',
 	'newProject.title': 'New project',
 	'newProject.name': 'Title',
@@ -56,6 +61,10 @@ export const en = {
 	'notSaving.stopped': 'Storage has stopped working. Download your text so that nothing is lost.',
 	'notSaving.invalid': 'These scenes are not being saved: {scenes}. Every other scene is.',
 	'notSaving.download': 'Download your text',
+	'notSaving.quota':
+		'This device is out of space. Free some space on it, and download your text so that nothing is lost.',
+	'notSaving.corrupt':
+		'The project’s file is damaged, so changes cannot be stored. Download your text, then restore the project from a backup file in the library.',
 	'notSaving.untitledScene': 'Untitled scene',
 	'storage.unavailable.title': 'Fjäder cannot store projects in this browser',
 	'storage.unavailable.body':
