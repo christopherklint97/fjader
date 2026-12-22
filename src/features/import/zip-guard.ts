@@ -2,8 +2,10 @@
 // are this package's own). A DOCX is a ZIP file, and a small one can hold gigabytes: JSZip, inside
 // mammoth, inflates an entry fully before it compares the size it got with the size the file
 // declares. So every part mammoth may read is first inflated here, as a stream that stops at a
-// cap. Images are not inflated (the import does not read them). The same pass counts the tracked
-// changes in the main document.
+// cap. Mammoth is then given not the original file but a rebuilt one, holding only the parts
+// inflated here; every other part (images, any part with an unexpected name) is emptied. So what
+// the check saw is exactly what mammoth reads, whatever the original's directory or offsets say.
+// The same pass counts the tracked changes in the main document.
 import { ImportError } from './blocks'
 
 export interface ZipLimits {
@@ -17,8 +19,8 @@ export interface ZipLimits {
 
 export const DEFAULT_LIMITS: ZipLimits = {
 	entries: 5_000,
-	entryBytes: 128 * 2 ** 20,
-	totalBytes: 256 * 2 ** 20,
+	entryBytes: 64 * 2 ** 20,
+	totalBytes: 128 * 2 ** 20,
 }
 
 interface Entry {
@@ -119,6 +121,80 @@ async function inflate(
 
 export interface DocxFacts {
 	trackedChanges: number
+	/** A stored (uncompressed) ZIP of the checked parts, to give to mammoth instead of the file. */
+	bytes: Uint8Array
+}
+
+let crcTable: Uint32Array | undefined
+function crc32(parts: Uint8Array[]): number {
+	if (!crcTable) {
+		crcTable = new Uint32Array(256)
+		for (let n = 0; n < 256; n++) {
+			let c = n
+			for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+			crcTable[n] = c >>> 0
+		}
+	}
+	let crc = 0xffffffff
+	for (const part of parts) {
+		for (let i = 0; i < part.length; i++)
+			crc = (crcTable[(crc ^ (part[i] as number)) & 0xff] as number) ^ (crc >>> 8)
+	}
+	return (crc ^ 0xffffffff) >>> 0
+}
+
+/** Writes a ZIP whose entries are stored, not compressed. */
+function writeZip(files: { name: string; chunks: Uint8Array[]; size: number }[]): Uint8Array {
+	const encoder = new TextEncoder()
+	const names = files.map((file) => encoder.encode(file.name))
+	let size = 22
+	files.forEach((file, i) => {
+		size += 30 + 46 + 2 * (names[i] as Uint8Array).length + file.size
+	})
+	const out = new Uint8Array(size)
+	const view = new DataView(out.buffer)
+	let at = 0
+	const directory: { offset: number; crc: number }[] = []
+	files.forEach((file, i) => {
+		const name = names[i] as Uint8Array
+		const crc = crc32(file.chunks)
+		directory.push({ offset: at, crc })
+		view.setUint32(at, 0x04034b50, true)
+		view.setUint16(at + 4, 20, true)
+		view.setUint16(at + 6, 0x0800, true)
+		view.setUint32(at + 14, crc, true)
+		view.setUint32(at + 18, file.size, true)
+		view.setUint32(at + 22, file.size, true)
+		view.setUint16(at + 26, name.length, true)
+		out.set(name, at + 30)
+		at += 30 + name.length
+		for (const chunk of file.chunks) {
+			out.set(chunk, at)
+			at += chunk.length
+		}
+	})
+	const start = at
+	files.forEach((file, i) => {
+		const name = names[i] as Uint8Array
+		const entry = directory[i] as { offset: number; crc: number }
+		view.setUint32(at, 0x02014b50, true)
+		view.setUint16(at + 4, 20, true)
+		view.setUint16(at + 6, 20, true)
+		view.setUint16(at + 8, 0x0800, true)
+		view.setUint32(at + 16, entry.crc, true)
+		view.setUint32(at + 20, file.size, true)
+		view.setUint32(at + 24, file.size, true)
+		view.setUint16(at + 28, name.length, true)
+		view.setUint32(at + 42, entry.offset, true)
+		out.set(name, at + 46)
+		at += 46 + name.length
+	})
+	view.setUint32(at, 0x06054b50, true)
+	view.setUint16(at + 8, files.length, true)
+	view.setUint16(at + 10, files.length, true)
+	view.setUint32(at + 12, at - start, true)
+	view.setUint32(at + 16, start, true)
+	return out.subarray(0, at + 22)
 }
 
 const READ = /(?:\.xml|\.rels)$/i
@@ -134,9 +210,17 @@ export async function checkDocx(
 	}
 	let total = 0
 	let trackedChanges = 0
+	const seen = new Set<string>()
+	const files: { name: string; chunks: Uint8Array[]; size: number }[] = []
 	for (const entry of entries) {
 		if (entry.flags & 1) throw new ImportError('unreadable', 'encrypted')
-		if (!READ.test(entry.name)) continue
+		if (seen.has(entry.name)) throw new ImportError('unreadable', `duplicate ${entry.name}`)
+		seen.add(entry.name)
+		if (!READ.test(entry.name)) {
+			files.push({ name: entry.name, chunks: [], size: 0 })
+			continue
+		}
+		const chunks: Uint8Array[] = []
 		const main = entry.name === 'word/document.xml'
 		const decoder = new TextDecoder()
 		let tail = ''
@@ -145,6 +229,7 @@ export async function checkDocx(
 			entry.method,
 			Math.min(limits.entryBytes, limits.totalBytes - total),
 			(chunk) => {
+				chunks.push(chunk.slice())
 				if (!main) return
 				const text = tail + decoder.decode(chunk, { stream: true })
 				trackedChanges += text.match(/<w:(?:ins|del)[ >]/g)?.length ?? 0
@@ -154,6 +239,7 @@ export async function checkDocx(
 		)
 		if (size !== entry.size) throw new ImportError('unreadable', `entry ${entry.name} size`)
 		total += size
+		files.push({ name: entry.name, chunks, size })
 	}
-	return { trackedChanges }
+	return { trackedChanges, bytes: writeZip(files) }
 }

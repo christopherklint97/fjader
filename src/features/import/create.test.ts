@@ -154,6 +154,28 @@ describe('addToProject', () => {
 })
 
 describe('createFromOutline', () => {
+	test('an aborted or failed write leaves no project behind', async () => {
+		for (const fail of ['abort', 'write'] as const) {
+			const fresh = new MemoryStorageClient()
+			if (fail === 'write') {
+				fresh.createNodes = () => Promise.reject(new Error('disk full'))
+			}
+			const controller = new AbortController()
+			if (fail === 'abort') controller.abort()
+			await expect(
+				createFromOutline('Book', 'sv', outline(), {
+					signal: controller.signal,
+					open: {
+						storage: fresh,
+						lifecycle: { onHidden: () => () => {}, beforeReload: () => () => {} },
+					},
+				}),
+			).rejects.toThrow()
+			// Nothing of the outline was written (the directory removal is the library's, tested there).
+			expect(fresh.rows().filter((r) => r.kind === 'folder')).toHaveLength(0)
+		}
+	})
+
 	test('a new project holds the outline and not the empty first scene', async () => {
 		const fresh = new MemoryStorageClient()
 		const id = await createFromOutline('Book', 'sv', outline(), {

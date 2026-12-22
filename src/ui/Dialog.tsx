@@ -11,9 +11,11 @@ export interface DialogProps {
 	title: string
 	children: ReactNode
 	className?: string
+	/** While true, Escape and the close button do nothing (a write that must not be cut off). */
+	locked?: boolean
 }
 
-export function Dialog({ open, onClose, title, children, className }: DialogProps) {
+export function Dialog({ open, onClose, title, children, className, locked }: DialogProps) {
 	const ref = useRef<HTMLDialogElement>(null)
 	const returnFocusTo = useRef<HTMLElement | null>(null)
 	const titleId = useId()
@@ -41,6 +43,9 @@ export function Dialog({ open, onClose, title, children, className }: DialogProp
 			ref={ref}
 			className={['fj-dialog', className].filter(Boolean).join(' ')}
 			aria-labelledby={titleId}
+			onCancel={(event) => {
+				if (locked) event.preventDefault()
+			}}
 			onClose={() => {
 				returnFocusTo.current?.focus()
 				returnFocusTo.current = null
@@ -51,7 +56,12 @@ export function Dialog({ open, onClose, title, children, className }: DialogProp
 				<h2 id={titleId} className="fj-dialog__title">
 					{title}
 				</h2>
-				<button type="button" className="fj-button" onClick={() => ref.current?.close()}>
+				<button
+					type="button"
+					className="fj-button"
+					disabled={locked}
+					onClick={() => ref.current?.close()}
+				>
 					{t('dialog.close')}
 				</button>
 			</header>

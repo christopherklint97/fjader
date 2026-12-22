@@ -106,30 +106,34 @@ function Item({
 
 function Preview({ outline, onMerge }: { outline: Outline; onMerge: (boundary: number) => void }) {
 	const sceneName = (title: string, n: number) => title || t('import.sceneName', { n })
-	const scenes = (chapter: Outline['chapters'][number], label?: string) => (
-		<ul className="fj-import__list" aria-label={label}>
-			{chapter.scenes.map((scene, j) => {
-				const previous = chapter.scenes[j - 1]
-				return (
-					<li key={scene.boundary ?? 'first'}>
-						<Item
-							title={sceneName(scene.title, j + 1)}
-							blocks={scene.blocks}
-							merge={
-								scene.boundary !== undefined && previous
-									? {
-											item: sceneName(scene.title, j + 1),
-											previous: sceneName(previous.title, j),
-											onMerge: () => onMerge(scene.boundary as number),
-										}
-									: undefined
-							}
-						/>
-					</li>
-				)
-			})}
-		</ul>
-	)
+	const scenes = (chapter: Outline['chapters'][number], label?: string) => {
+		// In the merge buttons' names, a scene is told apart by its chapter.
+		const where = (name: string) => (label || !chapter.title ? name : `${name} (${chapter.title})`)
+		return (
+			<ul className="fj-import__list" aria-label={label}>
+				{chapter.scenes.map((scene, j) => {
+					const previous = chapter.scenes[j - 1]
+					return (
+						<li key={scene.boundary ?? 'first'}>
+							<Item
+								title={sceneName(scene.title, j + 1)}
+								blocks={scene.blocks}
+								merge={
+									scene.boundary !== undefined && previous
+										? {
+												item: where(sceneName(scene.title, j + 1)),
+												previous: where(sceneName(previous.title, j)),
+												onMerge: () => onMerge(scene.boundary as number),
+											}
+										: undefined
+								}
+							/>
+						</li>
+					)
+				})}
+			</ul>
+		)
+	}
 	if (outline.flat) {
 		return outline.chapters[0] ? scenes(outline.chapters[0], t('import.outline')) : null
 	}
@@ -208,6 +212,8 @@ export function ImportDialog({
 	)
 	const scenes = outline?.chapters.reduce((n, c) => n + c.scenes.length, 0) ?? 0
 
+	const [locked, setLocked] = useState(false)
+
 	function close() {
 		if (writing.current) return
 		abort.current?.abort(new DOMException('cancelled', 'AbortError'))
@@ -229,7 +235,10 @@ export function ImportDialog({
 		const options = {
 			signal: controller.signal,
 			onProgress: (done: number, total: number) => {
-				if (done >= total) writing.current = true
+				if (done >= total) {
+					writing.current = true
+					setLocked(true)
+				}
 				setWorking({ done, total })
 			},
 		}
@@ -252,6 +261,7 @@ export function ImportDialog({
 			setWorking(null)
 		} finally {
 			writing.current = false
+			setLocked(false)
 			abort.current = null
 		}
 	}
@@ -259,7 +269,13 @@ export function ImportDialog({
 	const ready = reading.phase === 'ready' && outline !== null
 	const warnings = reading.phase === 'ready' ? reading.warnings : []
 	return (
-		<Dialog open onClose={close} title={t('import.title')} className="fj-dialog--import">
+		<Dialog
+			open
+			onClose={close}
+			locked={locked}
+			title={t('import.title')}
+			className="fj-dialog--import"
+		>
 			<div className="fj-form fj-import">
 				{reading.phase === 'reading' ? (
 					<>

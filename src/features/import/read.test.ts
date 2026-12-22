@@ -150,6 +150,36 @@ describe('zip bombs', () => {
 		expect(error.code).toBe('unreadable')
 	})
 
+	test('mammoth is given only the parts that were checked', async () => {
+		const zip = new JSZip()
+		const base = await JSZip.loadAsync(await buildDocx([{ runs: ['kept'] }]))
+		for (const name of Object.keys(base.files))
+			zip.file(name, (await base.file(name)?.async('uint8array')) ?? '')
+		zip.file('word/main.bin', new Uint8Array(4 * 2 ** 20))
+		zip.file('word/media/big.png', new Uint8Array(2 ** 20))
+		const bytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })
+		const { bytes: rebuilt } = await checkDocx(bytes)
+		const out = await JSZip.loadAsync(rebuilt)
+		expect((await out.file('word/main.bin')?.async('uint8array'))?.length).toBe(0)
+		expect((await out.file('word/media/big.png')?.async('uint8array'))?.length).toBe(0)
+		expect(await out.file('word/document.xml')?.async('string')).toContain('kept')
+	})
+
+	test('two entries with one name are refused', async () => {
+		const zip = new JSZip()
+		const base = await JSZip.loadAsync(await buildDocx([{ runs: ['a'] }]))
+		for (const name of Object.keys(base.files))
+			zip.file(name, (await base.file(name)?.async('uint8array')) ?? '')
+		zip.file('word/a.xml', '<a/>')
+		zip.file('word/b.xml', '<b/>')
+		const bytes = await zip.generateAsync({ type: 'uint8array' })
+		const text = new TextDecoder('latin1').decode(bytes)
+		for (let at = text.indexOf('word/b.xml'); at >= 0; at = text.indexOf('word/b.xml', at + 1)) {
+			bytes.set(new TextEncoder().encode('word/a.xml'), at)
+		}
+		expect((await rejection(checkDocx(bytes))).code).toBe('unreadable')
+	})
+
 	test('images are not inflated', async () => {
 		const zip = new JSZip()
 		const base = await JSZip.loadAsync(await buildDocx([{ runs: ['a'] }]))
@@ -190,6 +220,15 @@ describe('Markdown', () => {
 			file('a\n\n***\n\nb\n\n* * *\n\nc\n\n#\n\nd\n\n- - -\n\ne\n', 'x.markdown'),
 		)
 		expect(blocks.map(blockText)).toEqual(['a', '***', 'b', '***', 'c', '#', 'd', '***', 'e'])
+	})
+
+	test('--- right under a line of text is a scene break, not a heading', async () => {
+		const { blocks } = await readFile(file('Para one\n---\n\nPara two\n', 'x.md'))
+		expect(blocks.map((b) => `${b.kind}:${blockText(b)}`)).toEqual([
+			'paragraph:Para one',
+			'paragraph:***',
+			'paragraph:Para two',
+		])
 	})
 
 	test('raw HTML in Markdown is read as text only', async () => {

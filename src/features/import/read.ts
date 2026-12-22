@@ -83,9 +83,10 @@ async function readDocx(bytes: Uint8Array): Promise<ReadResult> {
 	const loaded = await import('mammoth/mammoth.browser.min.js')
 	// The CommonJS module's exports are `default` here; the browser build's bundler may spread them.
 	const mammoth = loaded.default ?? (loaded as unknown as typeof loaded.default)
-	const input = bytes.buffer.slice(
-		bytes.byteOffset,
-		bytes.byteOffset + bytes.byteLength,
+	// What mammoth reads is the rebuilt file, not the original (see zip-guard.ts).
+	const input = facts.bytes.buffer.slice(
+		facts.bytes.byteOffset,
+		facts.bytes.byteOffset + facts.bytes.byteLength,
 	) as ArrayBuffer
 	const { value: html } = await mammoth.convertToHtml(
 		{ arrayBuffer: input },
@@ -105,7 +106,10 @@ async function readDocx(bytes: Uint8Array): Promise<ReadResult> {
 
 async function readMarkdown(bytes: Uint8Array): Promise<ReadResult> {
 	const { marked } = await import('marked')
-	const html = marked.parse(decodeText(bytes), { async: false, gfm: true, breaks: false })
+	// A line of dashes right under text would make that text a heading; a blank line before every
+	// scene-break marker keeps it a break.
+	const text = decodeText(bytes).replace(/^( {0,3}(?:-{3,}|\*{3,}|_{3,})[ \t]*)$/gm, '\n$1')
+	const html = marked.parse(text, { async: false, gfm: true, breaks: false })
 	return blocksFromHtml(html, { emptyHeadingIsText: true })
 }
 
