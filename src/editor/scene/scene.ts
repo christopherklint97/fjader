@@ -14,6 +14,7 @@ import type { FormatProfile } from '../../model/profile'
 import { provenancePlugin } from '../../model/provenance'
 import type { SceneId } from '../../model/types'
 import type { SceneDoc, SceneStore } from '../../project/types'
+import { crossPlugin } from '../selection/cross'
 import { type OutsideRanges, outsideKey, outsidePlugin, placeholderPlugin } from './decorations'
 
 export interface SceneHooks {
@@ -64,6 +65,7 @@ export function createSceneView(
 				ySyncPlugin(scene.body, { mapping }),
 				provenancePlugin(),
 				outsidePlugin(() => hooks.outside()),
+				crossPlugin(),
 				placeholderPlugin(hooks.placeholder),
 				keymap(profile.keymap),
 				keymap(baseKeymap),

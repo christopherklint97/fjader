@@ -1,6 +1,7 @@
 // The storage protocol (architecture.md section 6.3): the types both sides of the storage
 // worker share. Package 03 implements lifecycle, tree, documents and project settings; the
 // other handlers belong to the packages named beside them.
+import type { ClipboardPiece, ScenePart } from '../model/clipboard'
 import type {
 	NewProject,
 	NodeId,
@@ -30,6 +31,11 @@ export interface StorageError {
 	message: string
 }
 
+/** A scene's text range to copy (package 07). */
+export interface ClipboardPart extends ScenePart {
+	sceneId: SceneId
+}
+
 export interface StorageClient {
 	// lifecycle
 	open(p: {
@@ -56,6 +62,9 @@ export interface StorageClient {
 	openDocs(sceneIds: SceneId[]): Promise<StoredDoc[]> // buffers are transferred
 	appendUpdate(sceneId: SceneId, seq: number, bytes: Uint8Array): void // notification
 	closeDoc(sceneId: SceneId): void // notification
+	// The clipboard pieces of parts of stored scenes, one per part (package 07); queued updates
+	// for them are committed first. model/clipboard.ts has the formats.
+	clipboardContent(parts: ClipboardPart[]): Promise<ClipboardPiece[]>
 
 	// search (package 09)
 	search(q: SearchQuery, limit: number): Promise<SearchResult>

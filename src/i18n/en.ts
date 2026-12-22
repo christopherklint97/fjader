@@ -322,6 +322,11 @@ export const en = {
 	'editor.untitledScene': 'Untitled scene',
 	'editor.untitledFolder': 'Untitled folder',
 	'editor.emptyScene': 'Empty scene',
+	'editor.selection.cross': 'Selected {scenes} scenes, {words} words',
+	'editor.selection.cross.one': 'Selected {scenes} scenes, 1 word',
+	'editor.selectScene': 'Select scene',
+	'editor.selectAll': 'Select all',
+	'editor.selectionMenu': 'Selection',
 	'editor.unreadable.newer':
 		'This scene was saved by a newer version of Fjäder and cannot be shown here. It is kept as it is.',
 	'editor.unreadable.corrupt':

@@ -3,6 +3,7 @@
 import type { FormatProfile } from '../model/profile'
 import type { GoOptions, Position, SceneId, TextRange } from '../model/types'
 import type { Navigator, ProjectStore, SceneStore, UndoCoordinator } from '../project/types'
+import type { StorageClient } from '../storage/protocol'
 
 export type EditorCommand =
 	| 'toggleEm'
@@ -41,6 +42,8 @@ export interface EditorPaneDeps {
 	scenes: SceneStore
 	undo: UndoCoordinator
 	navigator: Navigator
+	/** Copying a selection that spans scenes not in memory reads them from storage (package 07). */
+	storage: Pick<StorageClient, 'clipboardContent'>
 }
 
 export interface EditorPane {

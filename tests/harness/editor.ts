@@ -3,12 +3,13 @@
 // nothing to the pane; the app's own screen is tested in tests/e2e/editor-app.e2e.ts.
 import '../../src/ui/tokens.css'
 import '../../src/editor/editor.css'
+import type { MarkType } from 'prosemirror-model'
 import { Transform } from 'prosemirror-transform'
 import { createEditorPane, type EditorEvent, type EditorPane } from '../../src/editor'
 import { compareWithCurrent } from '../../src/features/snapshots/compare'
 import { restoreSnapshot } from '../../src/features/snapshots/restore'
 import { docFromYdoc } from '../../src/model/convert'
-import { plainText } from '../../src/model/text'
+import { plainText, posAtOffset } from '../../src/model/text'
 import { openProject } from '../../src/project'
 import type { Project } from '../../src/project/types'
 import { createStorageClient } from '../../src/storage/client'
@@ -98,6 +99,7 @@ const editor = {
 			scenes: project.scenes,
 			undo: project.undo,
 			navigator: project.navigator,
+			storage: project.storage,
 		})
 		pane.subscribe((e) => events.push(e))
 		corrections = countCorrections(scroller())
@@ -128,6 +130,102 @@ const editor = {
 		return need(project, 'project').scenes.apply(sceneId, origin, (doc) =>
 			new Transform(doc).insert(1, doc.type.schema.text(text)),
 		)
+	},
+
+	/** The text of a scene that carries the mark, and each marked run's attributes. */
+	async marked(sceneId: string, mark: string): Promise<{ text: string; attrs: unknown[] }> {
+		const p = need(project, 'project')
+		const doc = await p.scenes.acquire(sceneId)
+		try {
+			let text = ''
+			const attrs: unknown[] = []
+			docFromYdoc(doc.ydoc, p.profile).descendants((node) => {
+				const found = node.marks.find((m) => m.type.name === mark)
+				if (node.isText && found) {
+					text += node.text
+					attrs.push(found.attrs)
+				}
+			})
+			return { text, attrs }
+		} finally {
+			p.scenes.release(sceneId)
+		}
+	},
+
+	/** Marks a scene's text between two offsets as written by AI, through SceneStore.apply. */
+	addProvenance(sceneId: string, from: number, to: number, gen: string) {
+		const p = need(project, 'project')
+		return p.scenes.apply(sceneId, 'edit', (doc) =>
+			new Transform(doc).addMark(
+				posAtOffset(doc, from),
+				posAtOffset(doc, to),
+				(doc.type.schema.marks.provenance as MarkType).create({ origin: 'ai', gen }),
+			),
+		)
+	},
+
+	/** What a copy or cut in the focused editor puts on the clipboard, as the pane writes it: on
+	 * the event's data at once, or afterwards through navigator.clipboard (which is replaced for
+	 * the call, so that the test reads what was written without the system clipboard). */
+	async copy(type: 'copy' | 'cut' = 'copy'): Promise<{ text: string; html: string }> {
+		const clipboard = navigator.clipboard as Partial<Clipboard>
+		let written: Promise<{ text: string; html: string }> | null = null
+		const read = async (items: ClipboardItem[]) => {
+			const item = items[0] as ClipboardItem
+			const text = await (await item.getType('text/plain')).text()
+			const html = await (await item.getType('text/html')).text()
+			return { text, html }
+		}
+		clipboard.write = (items: ClipboardItem[]) => {
+			written = read(items)
+			return written.then(() => {})
+		}
+		clipboard.writeText = (text: string) => {
+			written = Promise.resolve({ text, html: '' })
+			return Promise.resolve()
+		}
+		try {
+			const data = new DataTransfer()
+			const target = document.activeElement ?? document.body
+			target.dispatchEvent(
+				new ClipboardEvent(type, { clipboardData: data, bubbles: true, cancelable: true }),
+			)
+			if (written) return await written
+			return { text: data.getData('text/plain'), html: data.getData('text/html') }
+		} finally {
+			delete clipboard.write
+			delete clipboard.writeText
+		}
+	},
+
+	/** Pastes data into the focused editor, as the browser's paste event would. */
+	paste(types: Record<string, string>) {
+		const data = new DataTransfer()
+		for (const [type, value] of Object.entries(types)) data.setData(type, value)
+		const target = document.activeElement ?? document.body
+		target.dispatchEvent(
+			new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+		)
+	},
+
+	/** The viewport point at the start of a character of a mounted scene's first or last block. */
+	pointAt(sceneId: string, index: number, last = false): { x: number; y: number } {
+		const editor = host.querySelector(`.slot[data-scene-id="${sceneId}"] > .ProseMirror`)
+		const block = last ? editor?.lastElementChild : editor?.firstElementChild
+		const walker = document.createTreeWalker(block as Node, NodeFilter.SHOW_TEXT)
+		let left = index
+		for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+			const length = (node as Text).length
+			if (left < length) {
+				const range = document.createRange()
+				range.setStart(node, left)
+				range.setEnd(node, left + 1)
+				const rect = range.getClientRects()[0] ?? range.getBoundingClientRect()
+				return { x: rect.left + 1, y: (rect.top + rect.bottom) / 2 }
+			}
+			left -= length
+		}
+		throw new Error(`no character ${index} in that block of ${sceneId}`)
 	},
 
 	scroller,

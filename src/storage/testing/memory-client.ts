@@ -6,6 +6,7 @@
 //
 // It is not imported by app code; every package's unit tests may use it.
 import * as Y from 'yjs'
+import { type ClipboardPiece, partOf, pieceOf } from '../../model/clipboard'
 import { docFromYdoc, emptySceneState } from '../../model/convert'
 import { prose } from '../../model/prose'
 import { statsOf } from '../../model/text'
@@ -21,6 +22,7 @@ import type {
 } from '../../model/types'
 import type {
 	Bookmark,
+	ClipboardPart,
 	NewNode,
 	SnapshotKind,
 	SnapshotMeta,
@@ -538,6 +540,23 @@ export class MemoryStorageClient implements StorageClient {
 		if (this.projectId === null) return
 		this.commit()
 		this.compact(sceneId)
+	}
+
+	async clipboardContent(parts: ClipboardPart[]): Promise<ClipboardPiece[]> {
+		await this.enter('clipboardContent')
+		this.commit()
+		return parts.map((part) => {
+			const scene = this.docs.get(part.sceneId)
+			if (!scene) throw new MemoryStorageError('not-found', `no scene ${part.sceneId}`)
+			const ydoc = new Y.Doc()
+			Y.applyUpdate(ydoc, scene.state)
+			for (const update of scene.log.values()) Y.applyUpdate(ydoc, update)
+			try {
+				return pieceOf(partOf(docFromYdoc(ydoc, prose), part))
+			} finally {
+				ydoc.destroy()
+			}
+		})
 	}
 
 	// ------------------------------------------------------------ search (package 09)

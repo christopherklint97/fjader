@@ -3,6 +3,7 @@
 // transfers large byte buffers, delivers events, and owns recovery (section 6.4, step 8): the
 // restart after three failed attempts or when the worker dies, and the `restarted` and
 // `stopped` events.
+import type { ClipboardPiece } from '../model/clipboard'
 import type { ProjectId, ProjectMeta } from '../model/types'
 import type { FromWorker, ToWorker } from './messages'
 import type {
@@ -435,6 +436,9 @@ class Client implements StorageClient {
 	}
 	closeDoc(...args: Parameters<StorageClient['closeDoc']>): void {
 		this.notify('closeDoc', args)
+	}
+	clipboardContent(parts: Parameters<StorageClient['clipboardContent']>[0]) {
+		return this.request<ClipboardPiece[]>('clipboardContent', [parts])
 	}
 
 	// ---------------------------------------------------------------- later packages
