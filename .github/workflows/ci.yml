@@ -111,8 +111,19 @@ jobs:
       # The storage test harness and the fixture, in dist-harness/ (never in dist/ or the image).
       - name: Build the storage harness
         run: bun run build:harness
+      # The pull request's base, built the same way, for the compared budgets (tests/perf/budgets.ts).
+      - name: Check out the base
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+      - name: Build the base
+        working-directory: base
+        run: bun install --frozen-lockfile && FJADER_BUILD_ID=base bun run build && bun run build:harness
       - run: bun run test:e2e
       - run: bun run test:perf
+      - name: Compare with the base build
+        run: bun tests/perf/compare.ts base
       - name: Summarise budgets
         if: success() || failure()
         run: bun tests/perf/summary.ts >> "$GITHUB_STEP_SUMMARY"

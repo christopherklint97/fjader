@@ -100,3 +100,21 @@ export const budgets = {
 	/** Typing lost if the app is killed. */
 	typingLost: same(1000),
 } as const satisfies Record<string, Budget | Record<string, Budget>>
+
+/** Budgets within reach of the runner's speed. GitHub's arm64 runners come in machines about two
+ * times apart (the same build measures open-project-to-stores at about 270 or 460 ms, tree-open at
+ * about 36 or 95 ms), so in CI these are checked against the pull request's base build, timed in
+ * turns on the same runner (tests/perf/compare.ts), rather than against the budget alone: the
+ * measure name, and the file that measures it. Chromium only. */
+export const compared = {
+	'open-project-to-stores': 'open-project.perf.ts',
+	'tree-open': 'tree.perf.ts',
+} as const
+
+/** A compared measure fails when its median is this much over the base build's. Identical builds
+ * on one runner differ by up to 4% (median against median of five turns each); a slowdown of 30%
+ * shows as about 1.3. */
+export const COMPARE_TOLERANCE = 1.15
+
+/** A compared measure fails above this multiple of its budget, whatever the base build measures. */
+export const COMPARE_CEILING = 1.5
