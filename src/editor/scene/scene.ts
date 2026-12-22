@@ -14,6 +14,7 @@ import type { FormatProfile } from '../../model/profile'
 import { provenancePlugin } from '../../model/provenance'
 import type { SceneId } from '../../model/types'
 import type { SceneDoc, SceneStore } from '../../project/types'
+import { clipboardParser } from '../clipboard/content'
 import { crossPlugin } from '../selection/cross'
 import { type OutsideRanges, outsideKey, outsidePlugin, placeholderPlugin } from './decorations'
 
@@ -80,6 +81,8 @@ export function createSceneView(
 			'aria-multiline': 'true',
 			'aria-label': hooks.label,
 		},
+		// The app's own HTML keeps its spaces (clipboard/content.ts).
+		clipboardParser: clipboardParser(profile.schema),
 		dispatchTransaction(tr) {
 			view.updateState(view.state.apply(tr))
 			if (self) hooks.onTransaction(self, tr)

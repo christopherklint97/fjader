@@ -5,7 +5,7 @@ import { clipboardOf, htmlOf, partOf, pieceOf } from '../../model/clipboard'
 import { prose } from '../../model/prose'
 import { GEN_1 } from '../../model/test-docs'
 import { installTestDom, removeTestDom } from '../test-dom'
-import { sliceFromClipboard } from './content'
+import { clipboardParser, sliceFromClipboard } from './content'
 
 installTestDom()
 afterAll(() => removeTestDom())
@@ -85,5 +85,31 @@ describe('sliceFromClipboard', () => {
 		})
 		expect(texts).toEqual(['One', 'Two', 'Three'])
 		expect(sliceFromClipboard(data({}), schema, document)).toBeNull()
+	})
+})
+
+describe('white space in the app’s HTML', () => {
+	const para = (text: string) => schema.node('paragraph', null, schema.text(text))
+	const roundTrip = (text: string) => {
+		const doc = schema.node('doc', null, [para(text)])
+		const { html } = clipboardOf([pieceOf(partOf(doc, { from: 0, to: text.length }))])
+		return sliceFromClipboard(data({ 'text/html': html }), schema, document)?.content.firstChild
+			?.textContent
+	}
+
+	test('a cut word keeps its trailing space, and runs of spaces stay', () => {
+		expect(roundTrip('light ')).toBe('light ')
+		expect(roundTrip(' turned')).toBe(' turned')
+		expect(roundTrip('two  spaces')).toBe('two  spaces')
+	})
+
+	test('the editors read it with the same parser: spaces kept inside the marker only', () => {
+		const parse = (html: string) => {
+			const host = document.createElement('div')
+			host.innerHTML = html
+			return clipboardParser(schema).parseSlice(host).content.firstChild?.textContent
+		}
+		expect(parse('<div data-fjader="1"><p>a  b </p></div>')).toBe('a  b ')
+		expect(parse('<p>a  b </p>')).toBe('a b')
 	})
 })
