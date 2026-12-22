@@ -494,9 +494,21 @@ export function createProjectStore(deps: ProjectStoreDeps): ProjectStore & { des
 					return tr.insert(target.content.size, moving.content)
 				})
 				await storage.flush()
-				await scenes.apply(sceneId, 'structure', (current) =>
-					new Transform(current).replaceWith(0, current.content.size, emptyDoc().content),
-				)
+				// Emptied only if nothing changed it meanwhile (text typed during the flush): an
+				// interruption may duplicate text but never loses it.
+				let unchanged = false
+				await scenes.apply(sceneId, 'structure', (current) => {
+					const tr = new Transform(current)
+					unchanged = current.eq(moving)
+					return unchanged ? tr.replaceWith(0, current.content.size, emptyDoc().content) : tr
+				})
+				if (!unchanged) {
+					undo.clear([previous, sceneId])
+					throw new ProjectError(
+						'io',
+						'the scene changed during the merge; its text was copied and the scene kept',
+					)
+				}
 			} finally {
 				scenes.release(sceneId)
 			}

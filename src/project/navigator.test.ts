@@ -39,6 +39,19 @@ describe('Navigator', () => {
 			steps++
 		}
 		expect(steps).toBe(HISTORY_LIMIT)
+		let forward = 0
+		while (nav.canGoForward()) {
+			nav.forward()
+			forward++
+		}
+		expect(forward).toBe(HISTORY_LIMIT)
+		expect(nav.current()).toEqual(at(HISTORY_LIMIT + 10))
+		steps = 0
+		while (nav.canGoBack()) {
+			nav.back()
+			steps++
+		}
+		expect(steps).toBe(HISTORY_LIMIT)
 		nav.destroy()
 	})
 

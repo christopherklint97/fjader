@@ -43,6 +43,12 @@ export function createUndoCoordinator(deps: UndoDeps): ProjectUndo {
 	let undoStack: Entry[] = []
 	let redoStack: Entry[] = []
 	let openGroup: Entry | null = null
+	/** Groups running now. Overlapping groups (nested, or started while one runs) share one
+	 * entry, pushed when the last of them ends. */
+	let groupDepth = 0
+	/** Resolves when no group is open; undo and redo wait for it. */
+	let groupsDone: Promise<void> = Promise.resolve()
+	let endGroups: () => void = () => {}
 	/** True while the coordinator itself undoes or redoes: those steps are not new entries. */
 	let busy = false
 	const listeners = new Set<() => void>()
@@ -63,6 +69,8 @@ export function createUndoCoordinator(deps: UndoDeps): ProjectUndo {
 
 	const onStep = (sceneId: SceneId, added: boolean) => {
 		if (busy) return
+		// A step undone or redone by anything but the coordinator itself (for example the
+		// binding's own undo command) is not a new change; it would push a wrong entry.
 		clearRedo()
 		if (added) {
 			// Keeping scenes apart: a later change in another scene starts a step of its own.
@@ -112,6 +120,8 @@ export function createUndoCoordinator(deps: UndoDeps): ProjectUndo {
 
 	return {
 		async undo() {
+			// A group still running would be split by an undo in its middle.
+			await groupsDone
 			const entry = undoStack.pop()
 			if (!entry) return null
 			const place = replay(entry, 'undo')
@@ -121,6 +131,7 @@ export function createUndoCoordinator(deps: UndoDeps): ProjectUndo {
 		},
 
 		async redo() {
+			await groupsDone
 			const entry = redoStack.pop()
 			if (!entry) return null
 			const place = replay(entry, 'redo')
@@ -133,18 +144,27 @@ export function createUndoCoordinator(deps: UndoDeps): ProjectUndo {
 		canRedo: () => redoStack.length > 0,
 
 		async group<T>(fn: () => Promise<T>): Promise<T> {
-			if (openGroup) return fn()
-			stopCapturing()
-			const group: Entry = { scenes: [] }
-			openGroup = group
+			if (groupDepth === 0) {
+				stopCapturing()
+				openGroup = { scenes: [] }
+				groupsDone = new Promise((resolve) => {
+					endGroups = resolve
+				})
+			}
+			groupDepth++
 			try {
 				return await fn()
 			} finally {
-				stopCapturing()
-				openGroup = null
-				if (group.scenes.length > 0) {
-					undoStack.push(group)
-					notify()
+				groupDepth--
+				if (groupDepth === 0) {
+					stopCapturing()
+					const group = openGroup
+					openGroup = null
+					if (group && group.scenes.length > 0) {
+						undoStack.push(group)
+						notify()
+					}
+					endGroups()
 				}
 			}
 		},
@@ -186,8 +206,16 @@ export function createUndoCoordinator(deps: UndoDeps): ProjectUndo {
 
 		attach(sceneId, manager) {
 			managers.get(sceneId)?.detach()
-			const added = () => onStep(sceneId, true)
-			const updated = () => onStep(sceneId, false)
+			// Only steps the writer's changes add to the undo stack count; the manager's own
+			// undo and redo add to its other stack with itself as the origin.
+			const own = (event: { type: 'undo' | 'redo'; origin: unknown }) =>
+				event.type === 'undo' && event.origin !== manager
+			const added = (event: { type: 'undo' | 'redo'; origin: unknown }) => {
+				if (own(event)) onStep(sceneId, true)
+			}
+			const updated = (event: { type: 'undo' | 'redo'; origin: unknown }) => {
+				if (own(event)) onStep(sceneId, false)
+			}
 			manager.on('stack-item-added', added)
 			manager.on('stack-item-updated', updated)
 			managers.set(sceneId, {

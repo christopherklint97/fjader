@@ -6,9 +6,13 @@ import type { ProjectMeta } from '../model/types'
 import type { StorageClient } from '../storage/protocol'
 import { createNavigator } from './navigator'
 import { createSceneStore } from './scenes'
-import { createProjectStore } from './store'
+import { createProjectStore, ProjectError } from './store'
 import type { Project, ProjectStore } from './types'
 import { createUndoCoordinator } from './undo'
+
+/** How many flushes close() tries before it reports changes it could not save. */
+export const CLOSE_ATTEMPTS = 5
+const CLOSE_RETRY_MS = 200
 
 export interface LifecycleHooks {
 	onHidden(fn: () => Promise<void>): () => void
@@ -55,7 +59,35 @@ export async function createProject(
 		options.lifecycle?.beforeReload(flushAll),
 	]
 
+	/** Flushes until no update is held. A restart during a flush rejects it; the SceneStore,
+	 * still listening, re-sends what it holds on `restarted`, and the next flush stores it. */
+	const settle = async (): Promise<boolean> => {
+		for (let attempt = 1; attempt <= CLOSE_ATTEMPTS; attempt++) {
+			// close({ discard: true }) came meanwhile.
+			if (closed) return true
+			try {
+				await storage.flush()
+			} catch {
+				// Tried again below.
+			}
+			if (scenes.heldCount() === 0) return true
+			if (scenes.saveProblem()?.kind === 'stopped') return false
+			await new Promise((resolve) => setTimeout(resolve, CLOSE_RETRY_MS * attempt))
+		}
+		return scenes.heldCount() === 0
+	}
 	let closing: Promise<void> | null = null
+	let closed = false
+	const shutDown = async () => {
+		if (closed) return
+		closed = true
+		for (const stop of unregister) stop?.()
+		navigator.destroy()
+		projectStore.destroy()
+		scenes.destroy()
+		// close() also compacts, checkpoints and releases the lock (section 6.3).
+		await storage.close()
+	}
 	return {
 		storage,
 		profile,
@@ -63,16 +95,21 @@ export async function createProject(
 		scenes,
 		undo,
 		navigator,
-		close() {
+		close(options) {
+			if (closed) return closing ?? Promise.resolve()
+			if (options?.discard) {
+				closing = shutDown()
+				return closing
+			}
 			closing ??= (async () => {
-				for (const stop of unregister) stop?.()
 				await navigator.flush().catch(() => {})
-				navigator.destroy()
-				projectStore.destroy()
-				scenes.destroy()
-				await storage.flush().catch(() => {})
-				// close() also compacts, checkpoints and releases the lock (section 6.3).
-				await storage.close()
+				if (!(await settle())) {
+					// Nothing is closed: the project stays open, its stores and the "not being
+					// saved" notice with them, until the writer has the text or discards it.
+					closing = null
+					throw new ProjectError('io', 'some changes could not be saved')
+				}
+				await shutDown()
 			})()
 			return closing
 		},

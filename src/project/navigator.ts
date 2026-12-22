@@ -57,6 +57,10 @@ export function createNavigator(deps: NavigatorDeps): ProjectNavigator {
 		}, delay)
 	}
 
+	const pushBack = (pos: Position) => {
+		back.push(pos)
+		if (back.length > HISTORY_LIMIT) back = back.slice(-HISTORY_LIMIT)
+	}
 	const go = (pos: Position, opts?: GoOptions) => {
 		current = pos
 		schedule()
@@ -74,10 +78,7 @@ export function createNavigator(deps: NavigatorDeps): ProjectNavigator {
 		},
 
 		goTo(pos, opts) {
-			if (current) {
-				back.push(current)
-				if (back.length > HISTORY_LIMIT) back = back.slice(-HISTORY_LIMIT)
-			}
+			if (current) pushBack(current)
 			forward = []
 			go(pos, opts)
 		},
@@ -85,14 +86,17 @@ export function createNavigator(deps: NavigatorDeps): ProjectNavigator {
 		back() {
 			const target = back.pop()
 			if (!target) return
-			if (current) forward.push(current)
+			if (current) {
+				forward.push(current)
+				if (forward.length > HISTORY_LIMIT) forward = forward.slice(-HISTORY_LIMIT)
+			}
 			go(target)
 		},
 
 		forward() {
 			const target = forward.pop()
 			if (!target) return
-			if (current) back.push(current)
+			if (current) pushBack(current)
 			go(target)
 		},
 

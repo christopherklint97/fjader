@@ -221,6 +221,27 @@ describe('split and merge', () => {
 		expect(project.store.trashed().map((r) => r.id)).toEqual([second.id])
 	})
 
+	test('text typed in the merged scene during the flush is kept: the scene is not emptied or trashed', async () => {
+		const { client, project, first } = await memoryProject()
+		await setText(project, first, 'First')
+		const second = await project.store.createScene(null, first)
+		await setText(project, second.id, 'Second')
+		const flush = client.flush.bind(client)
+		let typed = false
+		client.flush = async () => {
+			if (!typed) {
+				typed = true
+				await typeAtEnd(project, second.id, ' more')
+			}
+			return flush()
+		}
+		await expect(project.store.mergeWithPrevious(second.id)).rejects.toMatchObject({ code: 'io' })
+		expect(await textOf(project, first)).toBe('First\nSecond')
+		expect(await textOf(project, second.id)).toBe('Second more')
+		expect([...project.store.manuscript()]).toEqual([first, second.id])
+		expect(project.undo.canUndo()).toBe(false)
+	})
+
 	test('mergeWithPrevious of the first scene is refused', async () => {
 		const { project, first } = await memoryProject()
 		await expect(project.store.mergeWithPrevious(first)).rejects.toMatchObject({ code: 'invalid' })

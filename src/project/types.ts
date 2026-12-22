@@ -37,6 +37,7 @@ export type SaveProblem =
 	| { kind: 'retrying' } // a write-error not yet followed by durable
 	| { kind: 'invalid'; sceneIds: SceneId[] } // these scenes stopped saving until reopened
 	| { kind: 'stopped' } // storage gave up; nothing more is stored
+	| { kind: 'storage'; code: 'corrupt' | 'quota' } // section 12: its screen; quota clears on the next write
 
 export interface SceneStore {
 	prefetch(sceneIds: SceneId[]): void
@@ -127,5 +128,7 @@ export interface Project {
 	scenes: SceneStore
 	undo: UndoCoordinator
 	navigator: Navigator
-	close(): Promise<void>
+	/** Saves everything held, then closes storage. Rejects, and leaves the project open, when
+	 * changes could not be saved; `discard` closes it regardless. */
+	close(options?: { discard?: boolean }): Promise<void>
 }

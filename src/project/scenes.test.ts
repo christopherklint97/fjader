@@ -113,6 +113,17 @@ describe('release', () => {
 		expect(client.calls.get('openDocs')).toBe(1)
 		project.scenes.release(first)
 	})
+
+	test('a scene dropped while a prefetch is in flight is not brought back', async () => {
+		const { project, first } = await memoryProject()
+		const other = await project.store.createScene(null, first)
+		project.scenes.prefetch([other.id])
+		project.scenes.drop([other.id])
+		await tick()
+		expect(project.scenes.has(other.id)).toBe(false)
+		expect(project.scenes.acquireNow(other.id)).toBeNull()
+		await expect(project.scenes.acquire(other.id)).rejects.toThrow('deleted')
+	})
 })
 
 describe('the write path', () => {
@@ -185,9 +196,12 @@ describe('the write path', () => {
 		expect(project.scenes.saveProblem()).toEqual({ kind: 'retrying' })
 		client.commit()
 		expect(project.scenes.saveState()).toBe('saved')
+		// A write-error naming no scene, with nothing held: nothing to retry.
+		client.emitWriteError('io')
+		expect(project.scenes.saveState()).toBe('saved')
+		await typeAtEnd(project, first, 'c')
 		client.emitWriteError('io')
 		expect(project.scenes.saveState()).toBe('error')
-		await typeAtEnd(project, first, 'c')
 		client.commit()
 		expect(project.scenes.saveState()).toBe('saved')
 		client.emitWriteError('invalid', first)
@@ -195,6 +209,33 @@ describe('the write path', () => {
 		expect(project.scenes.saveProblem()).toEqual({ kind: 'invalid', sceneIds: [first] })
 		client.emit({ type: 'stopped', error: { code: 'io', message: 'gone' } })
 		expect(project.scenes.saveProblem()).toEqual({ kind: 'stopped' })
-		expect(states).toEqual(['saving', 'error', 'saved', 'error', 'saved', 'error', 'error'])
+		expect(states).toEqual([
+			'saving',
+			'error',
+			'saved',
+			'saving',
+			'error',
+			'saved',
+			'error',
+			'error',
+		])
+	})
+
+	test('corrupt and quota write-errors are lasting storage problems; quota clears on the next durable write', async () => {
+		const { client, project, first } = await memoryProject({ autoCommit: false })
+		await typeAtEnd(project, first, 'a')
+		client.emitWriteError('quota')
+		expect(project.scenes.saveProblem()).toEqual({ kind: 'storage', code: 'quota' })
+		client.commit()
+		expect(project.scenes.saveProblem()).toBeNull()
+		// quick_check failing: a write-error naming no scene, with nothing held.
+		client.emitWriteError('corrupt')
+		expect(project.scenes.saveState()).toBe('error')
+		expect(project.scenes.saveProblem()).toEqual({ kind: 'storage', code: 'corrupt' })
+		await typeAtEnd(project, first, 'b')
+		client.commit()
+		expect(project.scenes.saveProblem()).toEqual({ kind: 'storage', code: 'corrupt' })
+		// The same object while it is unchanged (useSyncExternalStore compares it).
+		expect(project.scenes.saveProblem()).toBe(project.scenes.saveProblem())
 	})
 })

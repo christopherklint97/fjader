@@ -26,7 +26,7 @@ export interface Project {
   scenes: SceneStore
   undo: UndoCoordinator
   navigator: Navigator
-  close(): Promise<void>
+  close(options?: { discard?: boolean }): Promise<void>   // see the rule on closing below
 }
 export function useProject(): Project      // React context, available inside ProjectScreen
 
@@ -63,7 +63,7 @@ Rules:
 - Every tree method changes memory first, notifies subscribers, then calls storage. If storage rejects, the store reloads the tree and rethrows.
 - `move` rejects a move of a folder into itself or its descendants.
 - **Split** creates a new scene directly after the original holding everything from the position onward, waits for storage to confirm it, and only then removes that text from the original with origin `structure`. The position is first moved to the nearest block boundary at or before it if it is inside a block quote; inside a paragraph the paragraph is split.
-- **Merge** takes a `pre-merge` snapshot of both scenes (ignoring `not-implemented` until package 11), appends the scene's blocks to the previous scene in manuscript order with origin `structure`, awaits `flush()`, and then trashes the emptied scene.
+- **Merge** takes a `pre-merge` snapshot of both scenes (ignoring `not-implemented` until package 11), appends the scene's blocks to the previous scene in manuscript order with origin `structure`, awaits `flush()`, then empties the scene with origin `structure` only if its document still equals what was copied, and trashes it. If the scene changed meanwhile (text typed during the flush), it is neither emptied nor trashed: the merge rejects with `io`, and the previous scene keeps the copied text.
 - Both orders mean that an interruption can duplicate text but never lose it.
 - After a split or a merge, and after `trash` or `purge`, the store calls `undo.clear()` with the scenes involved (for a folder, every scene below it), which applies the reset rule of `architecture.md` section 8.5.
 - `purge` first has the SceneStore release the scenes being deleted (documents destroyed, held updates dropped), then calls `purgeNodes`.
@@ -74,11 +74,13 @@ Rules:
 - `SceneStore` forwards every Yjs update whose origin is not `load` to `storage.appendUpdate` with the next sequence number and holds it until `durable` or `discarded`. On the storage client's `restarted` event it re-sends every held update with its original sequence number, in order (section 6.4, step 8). The restart itself belongs to the storage client; the SceneStore never restarts the worker.
 - Each scene's `Y.UndoManager` tracks the binding's origin and `edit`, not `structure` or `load`, with a capture timeout of 500 ms. The `UndoCoordinator` follows section 8.5: entries on `stack-item-added` only, `stopCapturing()` on the other managers when the edited scene changes, and an asynchronous `group`.
 - `project.close()`, and the callbacks this package registers with `onHidden` and `beforeReload` (`platform/lifecycle.ts`), call `storage.flush()`.
+- `project.close()` keeps the SceneStore listening until no update is held: it flushes, and while updates are still held (a `restarted` during the flush re-sends them) it waits and flushes again, up to five times. Only then does it destroy the stores and close storage. If updates are still held, or saving has `stopped`, it rejects with `io` and the project stays open, so that the "not being saved" notice and its download stay available. `close({ discard: true })` closes without waiting; the screen offers it only after the writer chose to leave.
+- `UndoCoordinator`: entries come only from `stack-item-added` events of type `undo` whose origin is not the manager itself, so a manager's own undo or redo (the binding's command) adds none. Groups that overlap in time, nested or not, share one entry, pushed when the last of them ends; `undo()` and `redo()` wait until no group is open.
 
 **Additions to the interfaces of `architecture.md` sections 7 and 8.5.** Nothing there changes; these members are added, in `src/project/types.ts`:
 
 - `SceneStore.mount(sceneId, editor: MountedScene): () => void`. A pane registers the editor of a mounted scene; `apply` with origin `edit` on that scene calls `editor.apply(edit)` so the change runs through the editor. Origin `structure` never goes through the editor (the binding's own transactions are tracked by the undo manager); it is written to the `Y.Doc` with the binding's `updateYFragment`, which the mounted editor then shows.
-- `SceneStore.saveProblem()`: what lies behind `saveState() === 'error'` (`retrying`, `invalid` with the scene ids, or `stopped`), for the notice of section 12.
+- `SceneStore.saveProblem()`: what lies behind `saveState() === 'error'` (`retrying`, `invalid` with the scene ids, `storage` with code `corrupt` or `quota`, or `stopped`), for the notice or screen of section 12. A `write-error` with code `corrupt` or `quota` (with or without a scene) is lasting: `corrupt` stays for the session, `quota` clears on the next `durable`. A `write-error` naming no scene while nothing is held leaves the state as it is. The same object is returned while the problem is unchanged.
 - `SceneStore.onChange(listener)`, `liveStats(sceneId)`, `loadedTexts()`: what the ProjectStore's live statistics and the "not being saved" download read.
 - `SceneStore.drop(sceneIds)` (documents destroyed and held updates dropped, before a purge) and `destroy()`.
 - `Navigator.subscribe(listener)`: called after `goTo`, `back` and `forward`, so that back and forward buttons can follow `canGoBack` and `canGoForward`.
@@ -117,7 +119,7 @@ None. Writes `meta.last_position` through `setMeta`, and the `localStorage` key 
 1. Unit: after any sequence of 500 random tree operations, the store's `children` and `manuscript` equal those computed from the rows the memory client holds.
 2. Unit: a storage rejection during `move` leaves the store equal to storage.
 3. Unit: `splitScene` in the middle of a paragraph yields two scenes whose plain texts joined equal the original; when storage rejects the creation, the original is unchanged.
-4. Unit: `mergeWithPrevious` yields one scene with both texts in order and marks intact, and the other scene in the Trash.
+4. Unit: `mergeWithPrevious` yields one scene with both texts in order and marks intact, and the other scene in the Trash. Text typed in that scene during the flush is kept and the scene is not trashed.
 5. Unit: typing in scene A, then B, then A, with less than 500 ms between the changes, gives three undo steps; `undo()` three times reverts them newest first (the second change in A first, then B, then the first change in A) and returns the position of each; `redo()` restores them; a new edit clears redo.
 6. Unit: edits made inside `await undo.group(async () => …)` to three scenes, one of which is not loaded when the group starts and is loaded by `SceneStore.apply` inside it, are reverted by one `undo()`. Typing in one of those scenes less than 500 ms before the group, and again less than 500 ms after it, gives separate steps before and after the group's step.
 7. Unit: after a split, `undo()` does not bring back the moved text, and an edit made in the original scene before the split is no longer in the history (nothing is reverted into the wrong scene). An entry that named the split scene and another scene is removed whole, together with the other scene's history. The history of a scene not involved is unchanged. The same holds for a merge and for trashing a scene.

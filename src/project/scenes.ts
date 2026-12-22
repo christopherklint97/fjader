@@ -7,7 +7,7 @@ import * as Y from 'yjs'
 import { BODY, docFromYdoc, ydocFromStored } from '../model/convert'
 import type { FormatProfile } from '../model/profile'
 import type { SceneId, SceneStats } from '../model/types'
-import type { StorageClient, StorageEvent, StoredDoc } from '../storage/protocol'
+import type { StorageClient, StorageErrorCode, StorageEvent, StoredDoc } from '../storage/protocol'
 import { fragmentStats, fragmentText } from './fragment-text'
 import type { EditOrigin, MountedScene, SaveProblem, SceneDoc, SceneStore } from './types'
 import type { ProjectUndo } from './undo'
@@ -40,7 +40,13 @@ export interface SceneStoreDeps {
 export interface ProjectScenes extends SceneStore {
 	/** The plain text of a loaded scene, or null when it is not in memory. */
 	textOf(sceneId: SceneId): string | null
+	/** How many updates are held: sent, and not yet durable or discarded. */
+	heldCount(): number
 }
+
+/** Write failures that retrying does not cure: they stay until storage reports a write again
+ * (quota, after space was freed) or for the session (corrupt). Section 12 gives each a screen. */
+const LASTING: ReadonlySet<StorageErrorCode> = new Set(['corrupt', 'quota'])
 
 export function createSceneStore({ storage, profile, undo }: SceneStoreDeps): ProjectScenes {
 	const loaded = new Map<SceneId, Loaded>()
@@ -51,20 +57,32 @@ export function createSceneStore({ storage, profile, undo }: SceneStoreDeps): Pr
 	const changeListeners = new Set<(sceneId: SceneId) => void>()
 
 	let stopped = false
+	/** A lasting failure (LASTING), or null. */
+	let lasting: 'corrupt' | 'quota' | null = null
 	const invalid = new Set<SceneId>()
 	const retrying = new Set<SceneId>()
 	/** A write-error that named no scene: the scenes that must report durable before it clears,
 	 * or 'any' when none held updates at the time. */
-	let globalRetry: Set<SceneId> | 'any' | null = null
+	let globalRetry: Set<SceneId> | null = null
+	/** Scenes dropped before a purge: a prefetch or load still in flight must not bring them back. */
+	const dropped = new Set<SceneId>()
 	let destroyed = false
 
 	// ------------------------------------------------------------------ save state
 
-	const problem = (): SaveProblem | null => {
+	const currentProblem = (): SaveProblem | null => {
 		if (stopped) return { kind: 'stopped' }
+		if (lasting) return { kind: 'storage', code: lasting }
 		if (invalid.size > 0) return { kind: 'invalid', sceneIds: [...invalid] }
 		if (retrying.size > 0 || globalRetry !== null) return { kind: 'retrying' }
 		return null
+	}
+	/** The same object while the problem is unchanged, so that React can compare it. */
+	let lastProblem: SaveProblem | null = null
+	const problem = (): SaveProblem | null => {
+		const next = currentProblem()
+		if (JSON.stringify(next) !== JSON.stringify(lastProblem)) lastProblem = next
+		return lastProblem
 	}
 
 	const state = (): 'saved' | 'saving' | 'error' => {
@@ -92,6 +110,7 @@ export function createSceneStore({ storage, profile, undo }: SceneStoreDeps): Pr
 		const pending = inflight.get(sceneId)
 		if (pending) return pending
 		const request = storage.openDocs([sceneId]).then(([doc]) => {
+			if (dropped.has(sceneId)) throw new Error(`the scene ${sceneId} was deleted`)
 			if (!doc) throw new Error(`storage returned no document for ${sceneId}`)
 			return doc
 		})
@@ -163,8 +182,9 @@ export function createSceneStore({ storage, profile, undo }: SceneStoreDeps): Pr
 			case 'durable': {
 				settle(event.sceneId, event.seq)
 				retrying.delete(event.sceneId)
-				if (globalRetry === 'any') globalRetry = null
-				else if (globalRetry) {
+				// A write went through: space was freed.
+				if (lasting === 'quota') lasting = null
+				if (globalRetry) {
 					globalRetry.delete(event.sceneId)
 					if (globalRetry.size === 0) globalRetry = null
 				}
@@ -175,15 +195,20 @@ export function createSceneStore({ storage, profile, undo }: SceneStoreDeps): Pr
 				settle(event.sceneId, event.seq)
 				evictIfIdle(event.sceneId)
 				break
-			case 'write-error':
-				if (event.error.code === 'invalid' && event.sceneId) invalid.add(event.sceneId)
+			case 'write-error': {
+				const { code } = event.error
+				if (LASTING.has(code) && lasting !== 'corrupt') lasting = code as 'corrupt' | 'quota'
+				if (code === 'invalid' && event.sceneId) invalid.add(event.sceneId)
 				else if (event.sceneId) retrying.add(event.sceneId)
 				else {
+					// Retrying clears once every scene that held updates has reported durable.
+					// With nothing held there is nothing to wait for.
 					const waiting = new Set<SceneId>()
 					for (const [id, entry] of loaded) if (entry.held.length > 0) waiting.add(id)
-					globalRetry = waiting.size > 0 ? waiting : 'any'
+					if (waiting.size > 0) globalRetry = waiting
 				}
 				break
+			}
 			case 'restarted':
 				// Section 6.4 step 8: every update not yet durable, with its own number, in order.
 				for (const [sceneId, entry] of loaded) {
@@ -208,7 +233,7 @@ export function createSceneStore({ storage, profile, undo }: SceneStoreDeps): Pr
 	const store: ProjectScenes = {
 		prefetch(sceneIds) {
 			const wanted = [...new Set(sceneIds)].filter(
-				(id) => !loaded.has(id) && !stored.has(id) && !inflight.has(id),
+				(id) => !loaded.has(id) && !stored.has(id) && !inflight.has(id) && !dropped.has(id),
 			)
 			if (wanted.length === 0) return
 			const request = storage.openDocs(wanted)
@@ -222,7 +247,7 @@ export function createSceneStore({ storage, profile, undo }: SceneStoreDeps): Pr
 				one.then(
 					(doc) => {
 						if (inflight.get(id) === one) inflight.delete(id)
-						if (destroyed || loaded.has(id)) return
+						if (destroyed || loaded.has(id) || dropped.has(id)) return
 						stored.set(id, doc)
 						// Keep the prefetch cache bounded: drop the oldest entries.
 						while (stored.size > PREFETCH_LIMIT) {
@@ -243,8 +268,10 @@ export function createSceneStore({ storage, profile, undo }: SceneStoreDeps): Pr
 		async acquire(sceneId) {
 			let entry = loaded.get(sceneId)
 			if (!entry) {
+				if (dropped.has(sceneId)) throw new Error(`the scene ${sceneId} was deleted`)
 				const bytes = await fetch(sceneId)
 				if (destroyed) throw new Error('the project is closed')
+				if (dropped.has(sceneId)) throw new Error(`the scene ${sceneId} was deleted`)
 				entry = loaded.get(sceneId) ?? load(sceneId, bytes)
 			}
 			entry.refs++
@@ -321,6 +348,11 @@ export function createSceneStore({ storage, profile, undo }: SceneStoreDeps): Pr
 			}))
 		},
 
+		heldCount() {
+			let count = 0
+			for (const entry of loaded.values()) count += entry.held.length
+			return count
+		},
 		textOf(sceneId) {
 			const entry = loaded.get(sceneId)
 			return entry ? fragmentText(entry.doc.body, profile.schema) : null
@@ -333,6 +365,7 @@ export function createSceneStore({ storage, profile, undo }: SceneStoreDeps): Pr
 
 		drop(sceneIds) {
 			for (const id of sceneIds) {
+				dropped.add(id)
 				const entry = loaded.get(id)
 				if (entry) destroyEntry(id, entry)
 				stored.delete(id)
@@ -340,7 +373,7 @@ export function createSceneStore({ storage, profile, undo }: SceneStoreDeps): Pr
 				mounted.delete(id)
 				invalid.delete(id)
 				retrying.delete(id)
-				if (globalRetry instanceof Set) {
+				if (globalRetry) {
 					globalRetry.delete(id)
 					if (globalRetry.size === 0) globalRetry = null
 				}

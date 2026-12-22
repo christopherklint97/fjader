@@ -1,7 +1,10 @@
-import { expect, test } from 'bun:test'
-import { openMemoryProject } from '../storage/testing/memory-client'
+import { describe, expect, test } from 'bun:test'
+import { docFromYdoc } from '../model/convert'
+import { plainText } from '../model/text'
+import type { SceneId } from '../model/types'
+import { MemoryStorageError, openMemoryProject } from '../storage/testing/memory-client'
 import { createProject } from './project'
-import { typeAtEnd } from './test-helpers'
+import { memoryProject, textOf, typeAtEnd } from './test-helpers'
 
 test('the page being hidden, a reload and closing the project all flush storage', async () => {
 	const { client, meta } = await openMemoryProject({ autoCommit: false })
@@ -46,4 +49,36 @@ test('a reopened project starts at the last position', async () => {
 	const again = await createProject(client, await client.open({ projectId: meta.projectId }))
 	expect(again.navigator.current()).toEqual({ sceneId: first, offset: 0 })
 	await again.close()
+})
+
+describe('close', () => {
+	test('a restart during close: the held updates are sent again and stored before the project closes', async () => {
+		const { client, project, first } = await memoryProject({ autoCommit: false })
+		const { profile } = project
+		await typeAtEnd(project, first, 'kept')
+		const flush = client.flush.bind(client)
+		let restarted = false
+		client.flush = async () => {
+			if (restarted) return flush()
+			restarted = true
+			await client.restart()
+			throw new MemoryStorageError('io', 'the worker died')
+		}
+		await project.close()
+		const stored = client.storedYdoc(first)
+		expect(stored && plainText(docFromYdoc(stored, profile))).toBe('kept')
+		expect(client.calls.get('close')).toBe(1)
+	})
+
+	test('while saving has stopped, close rejects and keeps the project open; close with discard closes', async () => {
+		const { client, project, first } = await memoryProject({ autoCommit: false })
+		await typeAtEnd(project, first, 'held')
+		client.emit({ type: 'stopped', error: { code: 'io', message: 'gone' } })
+		client.failNext('flush')
+		await expect(project.close()).rejects.toMatchObject({ code: 'io' })
+		expect(client.calls.get('close')).toBeUndefined()
+		expect(await textOf(project, first as SceneId)).toBe('held')
+		await project.close({ discard: true })
+		expect(client.calls.get('close')).toBe(1)
+	})
 })

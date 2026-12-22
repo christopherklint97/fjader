@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test'
+import * as Y from 'yjs'
 import type { SceneId } from '../model/types'
-import { memoryProject, setText, textOf, typeAtEnd } from './test-helpers'
+import { memoryProject, setText, textOf, tick, typeAtEnd } from './test-helpers'
 import type { Project } from './types'
+import { createUndoCoordinator } from './undo'
 
 async function threeScenes() {
 	const setup = await memoryProject()
@@ -99,6 +101,51 @@ describe('undo across scenes', () => {
 		expect(await texts(project, [a, b])).toEqual(['x', 'y'])
 		await undo.undo()
 		expect(await texts(project, [a, b])).toEqual(['', ''])
+	})
+
+	test('groups that overlap in time are one step, and undo waits for them to end', async () => {
+		const { project, a, b, c } = await threeScenes()
+		const { undo } = project
+		let release: () => void = () => {}
+		const held = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		const first = undo.group(async () => {
+			await typeAtEnd(project, a, 'x')
+			await held
+			await typeAtEnd(project, c, 'z')
+		})
+		const second = undo.group(async () => typeAtEnd(project, b, 'y'))
+		await second
+		let undone = false
+		const undoing = undo.undo().then(() => {
+			undone = true
+		})
+		await tick(10)
+		expect(undone).toBe(false)
+		release()
+		await Promise.all([first, undoing])
+		expect(await texts(project, [a, b, c])).toEqual(['', '', ''])
+		expect(undo.canUndo()).toBe(false)
+	})
+
+	test("a manager's own undo and redo (the binding's command) add no entries", () => {
+		const doc = new Y.Doc()
+		const text = doc.getText('t')
+		const manager = new Y.UndoManager(text, { trackedOrigins: new Set(['edit']) })
+		const undo = createUndoCoordinator({ textOf: () => text.toString(), orderOf: () => 0 })
+		const id = 'scene' as SceneId
+		undo.attach(id, manager)
+		doc.transact(() => text.insert(0, 'abc'), 'edit')
+		expect(undo.canUndo()).toBe(true)
+		let changes = 0
+		undo.subscribe(() => changes++)
+		manager.undo()
+		manager.redo()
+		manager.undo()
+		expect(text.toString()).toBe('')
+		expect(changes).toBe(0)
+		expect(undo.canRedo()).toBe(false)
 	})
 })
 
