@@ -43,10 +43,13 @@ export function Dialog({ open, onClose, title, children, className, locked }: Di
 			ref={ref}
 			className={['fj-dialog', className].filter(Boolean).join(' ')}
 			aria-labelledby={titleId}
+			// React runs a dialog's onClose and onCancel for the dialogs inside it too: a dialog
+			// opened from within another one (a confirmation) must not close the outer one.
 			onCancel={(event) => {
-				if (locked) event.preventDefault()
+				if (event.target === event.currentTarget && locked) event.preventDefault()
 			}}
-			onClose={() => {
+			onClose={(event) => {
+				if (event.target !== event.currentTarget) return
 				returnFocusTo.current?.focus()
 				returnFocusTo.current = null
 				if (open) onClose()

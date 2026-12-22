@@ -10,6 +10,7 @@ import { FindBar } from '../features/find/FindBar'
 import { ImportMenuItem } from '../features/import/ImportMenuItem'
 import { NavigationControls } from '../features/navigation/NavigationControls'
 import { SearchPanel } from '../features/search/SearchPanel'
+import { SnapshotShortcut, SnapshotsMenuItem } from '../features/snapshots/SnapshotsMenuItem'
 import { SnapshotsPanel } from '../features/snapshots/SnapshotsPanel'
 import { TargetsIndicator } from '../features/targets/TargetsIndicator'
 import { Toolbar } from '../features/toolbar/Toolbar'
@@ -197,6 +198,7 @@ function OpenProject() {
 				>
 					<ExportMenuItem />
 					<ImportMenuItem />
+					<SnapshotsMenuItem />
 					<BackupMenuItems />
 					<MenuItem
 						onSelect={() => {
@@ -207,6 +209,7 @@ function OpenProject() {
 					</MenuItem>
 				</Menu>
 			</TopBar>
+			<SnapshotShortcut />
 			<NotSavingNotice />
 			<BackupReminder />
 			<div className="fj-project">

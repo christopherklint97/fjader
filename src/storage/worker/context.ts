@@ -5,6 +5,7 @@ import type { ProjectId } from '../../model/types'
 import type { StorageEvent } from '../protocol'
 import type { Db } from './db'
 import type { WorkerEnv } from './env'
+import { DEFAULT_CAP_BYTES } from './handlers/retention'
 import type { Migration } from './migrate'
 import { MIGRATIONS } from './migrate'
 import type { WriteQueue } from './queue'
@@ -20,6 +21,8 @@ export interface WorkerOptions {
 	compactBytes: number
 	/** Run the session's integrity check this long after open, once writes are idle (section 12). */
 	checkAfterMs: number
+	/** The project-wide cap on the stored state of non-manual snapshots, in bytes (section 4.6). */
+	snapshotCapBytes: number
 	/** Called with the duration of every committed write batch, in ms (budget tests). */
 	onBatch?: (ms: number) => void
 }
@@ -31,6 +34,7 @@ export const DEFAULT_OPTIONS: WorkerOptions = {
 	compactCount: 200,
 	compactBytes: 32 * 1024,
 	checkAfterMs: 5000,
+	snapshotCapBytes: DEFAULT_CAP_BYTES,
 }
 
 export interface Ctx {

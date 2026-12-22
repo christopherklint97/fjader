@@ -58,6 +58,9 @@ export const budgets = {
 		/** Restore the 10,000-word scene. */
 		words10000: same(250),
 	},
+	/** Compare two versions of the 10,000-word scene, at four times CPU slowdown
+	 * (docs/specs/11-snapshots.md). */
+	compareScene: same(200),
 	/** JavaScript heap with the project open, in MB (an automated guard). */
 	heapMb: same(50),
 	/** Stored size of the test project before snapshots, in MB. */

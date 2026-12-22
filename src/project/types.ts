@@ -86,7 +86,8 @@ export interface Navigator {
 	canGoForward(): boolean
 	onGo(listener: (pos: Position, opts?: GoOptions) => void): () => void
 	// Addition beyond section 7: called after goTo, back and forward (when canGoBack or
-	// canGoForward may have changed). Not called for report().
+	// canGoForward may have changed), and after report() when the scene changed (package 11:
+	// the snapshots panel follows the caret). Not called for a report within one scene.
 	subscribe(listener: () => void): () => void
 }
 

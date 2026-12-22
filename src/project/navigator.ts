@@ -73,8 +73,11 @@ export function createNavigator(deps: NavigatorDeps): ProjectNavigator {
 
 		report(_paneId, pos) {
 			if (same(pos, current)) return
+			const moved = pos.sceneId !== current?.sceneId
 			current = pos
 			schedule()
+			// Whoever shows the current scene (the snapshots panel) follows the caret into another.
+			if (moved) notify()
 		},
 
 		goTo(pos, opts) {
