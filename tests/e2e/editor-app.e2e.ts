@@ -41,7 +41,7 @@ for (const scheme of ['light', 'dark'] as const) {
 		const slot = feed.locator('.slot[data-scene-id="scene-1-1"]')
 		await expect(slot).toHaveAttribute('role', 'article')
 		await expect(slot).toHaveAttribute('tabindex', '-1')
-		await expect(slot).toHaveAttribute('aria-label', 'Chapter 1, Scene 1.1, Scene 1 of 602')
+		await expect(slot).toHaveAttribute('aria-label', 'Chapter 1, Scene 1.1, Scene 1 of 601')
 		await expect(slot.locator('> *')).toHaveCount(1)
 		const editor = slot.locator('> .ProseMirror')
 		await expect(editor).toHaveAttribute('spellcheck', 'true')

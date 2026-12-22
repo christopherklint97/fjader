@@ -221,7 +221,30 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 	 * the margin to the frame pump. */
 	function update() {
 		if (destroyed) return
-		const current = plan()
+		// Mounting replaces estimated heights with real ones and the anchor then moves the scroll
+		// position, which can move a slot across the window's edge: plan again until nothing
+		// changes (in practice one or two passes).
+		let current = plan()
+		for (let pass = 0; pass < 3; pass++) {
+			const { visible } = current
+			const leaving = outside(
+				current,
+				[...mounted].map((slot) => slot.index),
+				(i) => isPinned(slots[i] as Slot),
+			)
+			const entering: Slot[] = []
+			for (let i = visible.first; i <= visible.last; i++) {
+				const slot = slots[i] as Slot
+				const waiting = slot.loading || Date.now() - slot.failedAt < RETRY_MS
+				if (!slot.scene && !slot.unreadable && !waiting) entering.push(slot)
+			}
+			if (!entering.length && !leaving.length) break
+			keepAnchor(scroller, () => {
+				for (const slot of entering) mountNow(slot)
+				for (const i of leaving) unmount(slots[i] as Slot)
+			})
+			current = plan()
+		}
 		const { visible, window, prefetch } = current
 		const wanted: SceneId[] = []
 		for (let i = prefetch.first; i <= prefetch.last; i++) {
@@ -230,22 +253,6 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 		}
 		if (wanted.length) scenes.prefetch(wanted)
 
-		const leaving = outside(
-			current,
-			[...mounted].map((slot) => slot.index),
-			(i) => isPinned(slots[i] as Slot),
-		)
-		let needsVisible = false
-		for (let i = visible.first; i <= visible.last; i++) {
-			const slot = slots[i] as Slot
-			if (!slot.scene && !slot.unreadable) needsVisible = true
-		}
-		if (needsVisible || leaving.length) {
-			keepAnchor(scroller, () => {
-				for (let i = visible.first; i <= visible.last; i++) mountNow(slots[i] as Slot)
-				for (const i of leaving) unmount(slots[i] as Slot)
-			})
-		}
 		for (const slot of slots) {
 			if (slot.pending && !inSpan(window, slot.index)) unmount(slot)
 		}
@@ -282,8 +289,9 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 			if (slot.loading) continue
 			if (slot.pending || scenes.has(slot.id)) {
 				keepAnchor(scroller, () => mountNow(slot))
-				lastAnchor = captureAnchor(scroller)
-				schedulePump()
+				// The real height can move another slot out of the window; update prunes it and
+				// schedules the next pump.
+				update()
 				return
 			}
 			requestLoad(slot)

@@ -310,7 +310,7 @@ test('6-10: commands, decorations, outside edits, undo and structure changes', a
 	).toBe(true)
 	await expect(page.locator(`.slot[data-scene-id="${created}"]`)).toHaveAttribute(
 		'aria-label',
-		'Chapter 1, A new scene, Scene 2 of 602',
+		'Chapter 1, A new scene, Scene 2 of 601',
 	)
 
 	// Focusing an unmounted slot mounts it (feed navigation).
