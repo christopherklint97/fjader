@@ -1,12 +1,19 @@
-// Runs a job once the browser is idle (Safari has no requestIdleCallback: a timer there).
+// Runs a job once the project has had time to open and the browser is idle, so that preloading
+// never competes with opening (Safari has no requestIdleCallback: the delay alone there).
+const SETTLE_MS = 2000
+
 /** Returns the function that cancels the job. */
 export function whenIdle(job: () => void): () => void {
 	const w: Window & Partial<Pick<Window, 'requestIdleCallback' | 'cancelIdleCallback'>> = window
 	const { requestIdleCallback, cancelIdleCallback } = w
-	if (requestIdleCallback && cancelIdleCallback) {
-		const id = requestIdleCallback.call(window, job, { timeout: 5000 })
-		return () => cancelIdleCallback.call(window, id)
+	let idle: number | undefined
+	const timer = window.setTimeout(() => {
+		if (requestIdleCallback && cancelIdleCallback) {
+			idle = requestIdleCallback.call(window, job, { timeout: 3000 })
+		} else job()
+	}, SETTLE_MS)
+	return () => {
+		window.clearTimeout(timer)
+		if (idle !== undefined) cancelIdleCallback?.call(window, idle)
 	}
-	const id = window.setTimeout(job, 3000)
-	return () => window.clearTimeout(id)
 }
