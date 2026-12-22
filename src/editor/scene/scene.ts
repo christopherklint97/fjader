@@ -8,7 +8,7 @@ import { baseKeymap } from 'prosemirror-commands'
 import { keymap } from 'prosemirror-keymap'
 import { EditorState, type Transaction } from 'prosemirror-state'
 import { EditorView } from 'prosemirror-view'
-import { initProseMirrorDoc, ySyncPlugin } from 'y-prosemirror'
+import { initProseMirrorDoc, updateYFragment, ySyncPlugin } from 'y-prosemirror'
 import { docFromYdoc } from '../../model/convert'
 import type { FormatProfile } from '../../model/profile'
 import { provenancePlugin } from '../../model/provenance'
@@ -58,6 +58,7 @@ export function createSceneView(
 			? { doc: checked, mapping: new Map() }
 			: initProseMirrorDoc(scene.body, profile.schema)
 
+	const emptyContent = profile.schema.topNodeType.createAndFill()?.content
 	let self: SceneView | null = null
 	const view: EditorView = new EditorView(slot, {
 		state: EditorState.create({
@@ -102,6 +103,20 @@ export function createSceneView(
 	const unregister = store.mount(scene.sceneId, {
 		apply(edit) {
 			const changed = edit(view.state.doc)
+			if (!changed.docChanged) return
+			if (emptyContent && changed.doc.content.eq(emptyContent)) {
+				// The binding does not store a change that leaves the document empty when it is the
+				// editor's first (it takes it for the editor's initial content), so the scene would
+				// look empty while its Y.Doc, and storage, kept the text. Written to the Y.Doc
+				// directly instead, as for a scene that is not mounted; the editor follows.
+				scene.ydoc.transact(() => {
+					updateYFragment(scene.ydoc, scene.body, changed.doc, {
+						mapping: new Map(),
+						isOMark: new Map(),
+					})
+				}, 'edit')
+				return
+			}
 			const tr = view.state.tr
 			for (const step of changed.steps) tr.step(step)
 			view.dispatch(tr)
