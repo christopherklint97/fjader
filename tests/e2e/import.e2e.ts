@@ -134,6 +134,10 @@ test('10: a 300,000-word DOCX becomes a project with the same text', async ({ pa
 	const dialog = await openPreview(page, docx('long.docx', bytes), 240_000)
 	await expect(dialog.locator('.fj-import__summary')).toContainText('300,000 words')
 	await dialog.getByRole('button', { name: 'Create project' }).click()
+	// Writing 300,000 words takes a while on a slow runner; the budget is measured in tests/perf.
+	await expect(page.getByRole('heading', { level: 1, name: 'long' })).toBeVisible({
+		timeout: 120_000,
+	})
 	await expectProjectOpen(page, 'long')
 	const [project] = await readProjects(page)
 	const stored = (project?.tree ?? [])
@@ -237,7 +241,9 @@ test.describe('the preview', () => {
 		await expect(dialog.getByRole('listitem').filter({ hasText: 'A a.' }).first()).toBeVisible()
 
 		// A scene boundary merges the scene into the one before it.
-		const mergeScene = dialog.getByRole('button', { name: 'Merge “Scene 2” into “Scene 1”' })
+		const mergeScene = dialog.getByRole('button', {
+			name: /Merge “Scene 2 \(\w+\)” into “Scene 1 \(\w+\)”/,
+		})
 		await expect(mergeScene).toHaveCount(2) // one in each chapter that has a second scene
 		await mergeScene.first().click()
 		await expect(summary).toHaveText('2 chapters, 4 scenes, 10 words')
