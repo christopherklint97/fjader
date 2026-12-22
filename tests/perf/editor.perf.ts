@@ -125,6 +125,12 @@ test('typing, jumps and scrolling on the fixture', async ({ page }) => {
 	const jumps: number[] = []
 	for (const sceneId of targets) {
 		jumps.push(await page.evaluate((id) => window.editor.perf.jump(id), sceneId))
+		// A jump that gave up early would be fast and wrong.
+		expect(await page.evaluate(() => window.editor.caret())).toEqual({
+			sceneId,
+			inView: true,
+			focused: true,
+		})
 		await page.waitForTimeout(300)
 	}
 	console.log(`jumps: ${jumps.map((ms) => Math.round(ms)).join(', ')}`)
@@ -161,17 +167,17 @@ test('typing, jumps and scrolling on the fixture', async ({ page }) => {
 	report('editor-keystroke-10kw-p95', percentile(typedBig, 95), budgets.keystroke.p95.phone)
 	report('editor-keystroke-10kw-p99', percentile(typedBig, 99), budgets.keystroke.p99.phone)
 
-	// Scroll shift while scenes mount and unmount: a slow scroll and a scripted fling at the
-	// phone setting, and in Chromium real touch flicks.
+	// Scrolling while scenes mount and unmount, at the phone setting: a slow scroll, a scripted
+	// fling and, in Chromium, real touch flicks. The tracked paragraph must not shift, no slot in the
+	// viewport may stay unmounted, and (Chromium) no frame may be long.
 	await throttle(cdp, 4)
 	await page.evaluate(() => window.editor.perf.jump('scene-48-1'))
 	const slow = await page.evaluate(() => window.editor.perf.scroll('slow', 6))
+	console.log(`slow: ${JSON.stringify(slow)}`)
 	await page.evaluate(() => window.editor.perf.jump('scene-112-1'))
 	const fling = await page.evaluate(() => window.editor.perf.scroll('fling'))
-	let shift = Math.max(slow.maxShiftPx, fling.maxShiftPx)
-	console.log(`shift: slow ${JSON.stringify(slow)}, fling ${JSON.stringify(fling)}`)
-
-	await throttle(cdp, 1)
+	console.log(`fling: ${JSON.stringify(fling)}`)
+	const runs = [slow, fling]
 	if (cdp) {
 		await page.evaluate(() => window.editor.perf.jump('scene-90-1'))
 		const box = (await page.locator('.fj-editor').boundingBox()) as {
@@ -207,15 +213,24 @@ test('typing, jumps and scrolling on the fixture', async ({ page }) => {
 		const touch = await page.evaluate(() => window.editor.perf.watchStop())
 		console.log(`touch flicks: ${JSON.stringify(touch)}`)
 		expect(touch?.distancePx ?? 0).toBeGreaterThan(500)
-		shift = Math.max(shift, touch?.maxShiftPx ?? 0)
+		if (touch) runs.push(touch)
 	}
-	report('editor-scroll-shift-px', shift, budgets.scrollShiftPx.phone)
-
-	// A fling unthrottled: no slot in the viewport stays unmounted over 100 ms (both engines),
-	// and no frame is longer than 100 ms (Chromium).
-	await page.evaluate(() => window.editor.perf.jump('scene-130-1'))
-	const fast = await page.evaluate(() => window.editor.perf.scroll('fling'))
-	console.log(`fling, unthrottled: ${JSON.stringify(fast)}`)
-	report('editor-fling-blank-ms', fast.maxBlankMs, budgets.blankDuringScroll.phone)
-	if (chromium) report('editor-fling-longest-frame', fast.frameMax, budgets.blankDuringScroll.phone)
+	report(
+		'editor-scroll-shift-px',
+		Math.max(...runs.map((run) => run.maxShiftPx)),
+		budgets.scrollShiftPx.phone,
+	)
+	report(
+		'editor-fling-blank-ms',
+		Math.max(...runs.map((run) => run.maxBlankMs)),
+		budgets.blankDuringScroll.phone,
+	)
+	if (chromium) {
+		report('editor-fling-longest-frame', fling.frameMax, budgets.blankDuringScroll.phone)
+		// Unthrottled, for the log only: the budgets above are the phone's.
+		await throttle(cdp, 1)
+		await page.evaluate(() => window.editor.perf.jump('scene-130-1'))
+		const fast = await page.evaluate(() => window.editor.perf.scroll('fling'))
+		console.log(`fling, unthrottled: ${JSON.stringify(fast)}`)
+	}
 })

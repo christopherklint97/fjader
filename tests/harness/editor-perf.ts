@@ -81,6 +81,8 @@ export interface ScrollResult {
 	/** The longest time a slot intersecting the viewport stayed unmounted. */
 	maxBlankMs: number
 	distancePx: number
+	/** Where the largest shift was seen, for the log. */
+	worst: string
 }
 
 const isMounted = (slot: Element) =>
@@ -112,7 +114,9 @@ export class ShiftTracker {
 		frameMax: 0,
 		maxBlankMs: 0,
 		distancePx: 0,
+		worst: '',
 	}
+	private mounted = ''
 
 	constructor(private scroller: HTMLElement) {}
 
@@ -123,10 +127,18 @@ export class ShiftTracker {
 		this.lastFrame = now
 		result.distancePx += Math.abs(moved)
 		const box = this.scroller.getBoundingClientRect()
+		const mounted = [...this.scroller.querySelectorAll<HTMLElement>('.slot')]
+			.filter(isMounted)
+			.map((slot) => slot.dataset.sceneId)
+			.join(' ')
 		if (this.ref?.isConnected) {
 			const top = this.ref.getBoundingClientRect().top
 			const shift = Math.abs(top - (this.expectedTop - moved))
 			result.samples++
+			if (shift > result.maxShiftPx) {
+				const scene = this.ref.closest<HTMLElement>('.slot')?.dataset.sceneId
+				result.worst = `${this.ref.tagName} in ${scene ?? '-'} at ${Math.round(top - box.top)} px, moved ${moved.toFixed(1)}; mounted ${this.mounted} -> ${mounted}`
+			}
 			result.maxShiftPx = Math.max(result.maxShiftPx, shift)
 			this.expectedTop = top
 			if (top < box.top + box.height * 0.1 || top > box.top + box.height * 0.8) this.ref = null
@@ -150,6 +162,7 @@ export class ShiftTracker {
 			if (!visible.has(slot)) this.blankSince.delete(slot)
 			else result.maxBlankMs = Math.max(result.maxBlankMs, now - since)
 		}
+		this.mounted = mounted
 	}
 }
 
