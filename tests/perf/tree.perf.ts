@@ -5,7 +5,6 @@ import { expect, test } from '../persistent-context'
 import { budgets } from './budgets'
 import { FIXTURE } from './fixture-shape'
 import { median, report, withCpuThrottle } from './measure'
-import { startProfile, stopProfile } from './profile'
 
 const SLOWDOWN_MS = Number(process.env.FJADER_PERF_SLOWDOWN_MS_TREE ?? 0)
 
@@ -57,9 +56,7 @@ test('tree: open, choose a row, move', async ({ page, context }) => {
 
 	const opens: number[] = []
 	for (let i = 0; i < RUNS; i++) {
-		const cdp = i === RUNS - 1 ? await startProfile(app) : null
 		opens.push(await openSheet())
-		await stopProfile(cdp, 'tree-open')
 		await closeSheet()
 	}
 	report('tree-open', median(opens), budgets.tree.open.phone)

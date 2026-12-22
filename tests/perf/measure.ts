@@ -2,6 +2,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
+import { COMPARE_CEILING, compared } from './budgets'
 
 export { median, percentile } from './stats'
 
@@ -27,25 +28,34 @@ export interface PerfResult {
 	at: string
 }
 
-/** Records a measurement in tests/perf/results/ and fails the test when it is over budget. The
+/** Records a measurement in tests/perf/results/ and fails the test when it is over budget (a
+ * compared measure: over its ceiling). The
  * perf projects retry a failed test once, so a measurement fails the job only if it is over
  * budget twice. */
 export function report(name: string, value: number, budget: number): void {
 	const info = test.info()
+	// A compared measure (budgets.ts) is held here only to its ceiling: tests/perf/compare.ts
+	// checks it against the base build.
+	const limit =
+		info.project.name === 'perf-chromium' && name in compared ? budget * COMPARE_CEILING : budget
 	const result: PerfResult = {
 		name,
 		project: info.project.name,
 		value: Math.round(value * 100) / 100,
 		budget,
-		pass: value <= budget,
+		pass: value <= limit,
 		attempt: info.retry + 1,
 		at: new Date().toISOString(),
 	}
 	mkdirSync(RESULTS_DIR, { recursive: true })
 	const file = `${name}.${info.project.name}.json`.replace(/[^\w.-]+/g, '-')
 	writeFileSync(path.join(RESULTS_DIR, file), `${JSON.stringify(result, null, 2)}\n`)
-	console.log(`${name} [${info.project.name}]: ${result.value} (budget ${budget})`)
-	expect(value, `${name} is over its budget of ${budget}`).toBeLessThanOrEqual(budget)
+	const note = limit === budget ? '' : `, compared with the base build, ceiling ${limit}`
+	console.log(`${name} [${info.project.name}]: ${result.value} (budget ${budget}${note})`)
+	expect(
+		value,
+		`${name} is over ${limit === budget ? 'its budget' : 'its ceiling'} of ${limit}`,
+	).toBeLessThanOrEqual(limit)
 }
 
 interface TaskProbe {

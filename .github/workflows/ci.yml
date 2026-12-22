@@ -68,12 +68,12 @@ jobs:
       - if: steps.plan.outputs.code == 'true'
         run: bun run test
 
-  # Lab only (removed before merge): timing open-project and tree-open across builds and runners.
-  perf-lab:
+  # Lab only (removed before merge): tests/perf/compare.ts as is and with a slowdown, 5 runners.
+  compare-lab:
     needs: check
     if: needs.check.outputs.code == 'true'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -90,12 +90,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
-          ref: 836b4192f7b8fa19907cf293f4c18f806d886b2d
-          path: lab/base
-      - uses: actions/checkout@v7
-        with:
-          ref: 81fd33de73d613331b5fed7c458fcd6e7ee75451
-          path: lab/mid
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
       - name: Install unzip and zstd
         run: apt-get update -qq && apt-get install -y -qq unzip zstd > /dev/null
       - uses: oven-sh/setup-bun@v2
@@ -109,14 +105,10 @@ jobs:
           path: .bun-cache
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
           restore-keys: bun-${{ runner.os }}-${{ runner.arch }}-
-      - name: Lab
-        run: PROFILE=${{ matrix.run == 1 && '1' || '0' }} scripts/perf-lab.sh
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: perf-lab-${{ matrix.run }}
-          path: lab.log
-          retention-days: 7
+      - run: bun install --frozen-lockfile && FJADER_BUILD_ID=head bun run build && bun run build:harness
+      - working-directory: base
+        run: bun install --frozen-lockfile && FJADER_BUILD_ID=base bun run build && bun run build:harness
+      - run: scripts/compare-lab.sh
 
   browser:
     needs: check
@@ -161,8 +153,19 @@ jobs:
       # The storage test harness and the fixture, in dist-harness/ (never in dist/ or the image).
       - name: Build the storage harness
         run: bun run build:harness
+      # The pull request's base, built the same way, for the compared budgets (tests/perf/budgets.ts).
+      - name: Check out the base
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+      - name: Build the base
+        working-directory: base
+        run: bun install --frozen-lockfile && FJADER_BUILD_ID=base bun run build && bun run build:harness
       - run: bun run test:e2e
       - run: bun run test:perf
+      - name: Compare with the base build
+        run: bun tests/perf/compare.ts base
       - name: Summarise budgets
         if: success() || failure()
         run: bun tests/perf/summary.ts >> "$GITHUB_STEP_SUMMARY"

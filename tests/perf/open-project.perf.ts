@@ -5,7 +5,6 @@ import { test } from '../persistent-context'
 import { budgets } from './budgets'
 import { FIXTURE } from './fixture-shape'
 import { median, report, withCpuThrottle } from './measure'
-import { printTimeline, startProfile, stopProfile } from './profile'
 
 const SLOWDOWN_MS = Number(process.env.FJADER_PERF_SLOWDOWN_MS ?? 0)
 
@@ -32,7 +31,6 @@ test('navigation to the project open, fixture, 4x CPU slowdown', async ({ page, 
 				const end = performance.now() + ms
 				while (performance.now() < end) {}
 			}, SLOWDOWN_MS)
-		const cdp = i === RUNS - 1 ? await startProfile(fresh) : null
 		// A query string of its own makes each run a full navigation.
 		await fresh.goto(`./?run=${i}#/p/${FIXTURE.projectId}`)
 		const mark = await fresh.waitForFunction(
@@ -41,8 +39,6 @@ test('navigation to the project open, fixture, 4x CPU slowdown', async ({ page, 
 			{ timeout: 30_000 },
 		)
 		runs.push((await mark.jsonValue()) as number)
-		await stopProfile(cdp, 'open-project')
-		if (cdp) await printTimeline(fresh, 'open-project')
 		// Leave the project the way the writer does, so that the next run finds it unlocked.
 		await fresh.evaluate(() => {
 			location.hash = '#/'
