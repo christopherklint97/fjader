@@ -93,9 +93,6 @@ function ScenePanel({ sceneId }: { sceneId: SceneId }) {
 							<button
 								type="button"
 								className="fj-snap__open"
-								aria-label={t('snapshots.compareWith', {
-									name: `${kindLabel(snapshot)}, ${whenLabel(snapshot.createdAt)}`,
-								})}
 								onClick={() => setAction({ kind: 'compare', snapshot })}
 							>
 								<span className="fj-snap__name">{kindLabel(snapshot)}</span>

@@ -203,7 +203,6 @@ export const en = {
 	'snapshots.words.one': '1 word',
 	'snapshots.words.other': '{count} words',
 	'snapshots.actions': 'Actions for {name}',
-	'snapshots.compareWith': 'Compare {name} with the current text',
 	'snapshots.compare.title': 'Compare: {name}',
 	'snapshots.compare.help':
 		'This version against the current text. Removed words are struck through; added words are underlined.',
