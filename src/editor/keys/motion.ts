@@ -56,8 +56,9 @@ export function motionOf(event: KeyLike, apple: boolean): Motion | null {
 const WORD = /[\p{L}\p{N}\p{M}_'’]/u
 
 /** The position one word away in doc, as word movement goes: forward to the end of the next
- * word, backward to the start of the previous one. Null when no word is left in that direction
- * (the movement leaves the scene). */
+ * word, backward to the start of the previous one, never inside a grapheme (an emoji with its
+ * variation selector or joiners). Null when no word is left in that direction (the movement
+ * leaves the scene). */
 export function wordStep(doc: PMNode, pos: number, dir: 1 | -1): number | null {
 	const text = plainText(doc)
 	let i = offsetAtPos(doc, pos)
@@ -70,13 +71,21 @@ export function wordStep(doc: PMNode, pos: number, dir: 1 | -1): number | null {
 		if (i <= 0) return null
 		while (i > 0 && WORD.test(text[i - 1] as string)) i--
 	}
-	return posAtOffset(doc, i)
+	return posAtOffset(doc, graphemeEdge(text, i, dir))
 }
 
 const graphemes =
 	typeof Intl !== 'undefined' && 'Segmenter' in Intl
 		? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 		: null
+
+/** i, or when it falls inside a grapheme, that grapheme's edge in the direction dir. */
+function graphemeEdge(text: string, i: number, dir: 1 | -1): number {
+	if (!graphemes || i <= 0 || i >= text.length) return i
+	const { index, segment } = graphemes.segment(text).containing(i) ?? { index: i, segment: '' }
+	if (index === i) return i
+	return dir > 0 ? index + segment.length : index
+}
 
 /** The position one character away from pos inside its text block, as the browser moves: a whole
  * grapheme at a time (an emoji, a letter with its accents), never half of one. Null at the block's

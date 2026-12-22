@@ -2,7 +2,7 @@
 // movement").
 import { describe, expect, test } from 'bun:test'
 import { prose } from '../../model/prose'
-import { charStep } from './motion'
+import { charStep, wordStep } from './motion'
 
 const schema = prose.schema
 const doc = (text: string) =>
@@ -25,5 +25,25 @@ describe('charStep', () => {
 		expect(charStep(d, 1, -1)).toBeNull()
 		expect(charStep(d, 3, 1)).toBeNull()
 		expect(charStep(doc(''), 1, 1)).toBeNull()
+	})
+})
+
+describe('wordStep', () => {
+	test('never stops inside an emoji', () => {
+		// A heart with its variation selector; a rainbow flag (flag, selector, joiner, rainbow).
+		const heart = 'ab \u2764\ufe0f'
+		const d = doc(heart)
+		expect(wordStep(d, 1 + heart.length, -1)).toBe(1 + 3)
+		const flag = '\u{1f3f3}\ufe0f\u200d\u{1f308} ab'
+		const f = doc(flag)
+		expect(wordStep(f, 1, 1)).toBe(1 + '\u{1f3f3}\ufe0f\u200d\u{1f308}'.length)
+		expect(wordStep(f, 1 + flag.length, -1)).toBe(1 + flag.length - 2)
+	})
+
+	test('words as before', () => {
+		const d = doc('one two')
+		expect(wordStep(d, 1, 1)).toBe(4)
+		expect(wordStep(d, 8, -1)).toBe(5)
+		expect(wordStep(d, 8, 1)).toBeNull()
 	})
 })
