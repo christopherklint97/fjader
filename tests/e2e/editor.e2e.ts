@@ -13,11 +13,6 @@ test.skip(
 	!process.env.CI && !existsSync(path.resolve('dist-harness/fixture.fjader')),
 	'needs bun run build:harness',
 )
-// WebKit on Linux paints in software; at pixel ratio 2 each frame of a scroll measures the host
-// more than the editor, so WebKit runs at 1. Chromium keeps the phone's 2.
-test.use({
-	deviceScaleFactor: async ({ browserName }, use) => use(browserName === 'webkit' ? 1 : 2),
-})
 
 const CARET_READY = 'fjader:caret-ready'
 
