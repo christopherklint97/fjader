@@ -22,6 +22,7 @@
 	},
 	"dependencies": {
 		"@sqlite.org/sqlite-wasm": "3.54.1-build1",
+		"docx": "9.19.0",
 		"fractional-indexing": "4.0.0",
 		"prosemirror-commands": "1.7.2",
 		"prosemirror-keymap": "1.2.3",
@@ -44,6 +45,7 @@
 		"@types/react-dom": "19.3.0",
 		"@vitejs/plugin-react": "6.3.1",
 		"happy-dom": "21.0.4",
+		"jszip": "3.10.2",
 		"typescript": "7.1.2",
 		"vite": "8.4.5"
 	}

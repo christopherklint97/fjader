@@ -85,6 +85,7 @@ Unit tests sit next to the code they test as `*.test.ts`.
 | fractional-indexing | CC0-1.0 | model (order keys) |
 | diff | BSD-3-Clause | snapshots (compare) |
 | docx | MIT | DOCX export, loaded on demand |
+| jszip (dev only) | MIT or GPL-3.0 (used under MIT) | unzips exported files in tests |
 | mammoth | BSD-2-Clause | DOCX import, loaded on demand |
 | marked | MIT | Markdown import, loaded on demand |
 

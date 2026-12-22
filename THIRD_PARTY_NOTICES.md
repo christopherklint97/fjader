@@ -27,6 +27,7 @@ The production build bundles these npm packages (the runtime dependencies in `pa
 | isomorphic.js | MIT | Copyright (c) 2020 Kevin Jahns |
 | fractional-indexing | CC0-1.0 | dedicated to the public domain by its author |
 | @sqlite.org/sqlite-wasm (the SQLite library compiled to WebAssembly, with its JavaScript API) | SQLite: public domain; the npm packaging: Apache-2.0 | SQLite is dedicated to the public domain by its authors; the packaging is by the SQLite project and Thomas Steiner |
+| docx, fflate, nanoid (loaded on demand, by the export worker) | MIT | Copyright (c) 2016 Dolan (docx); Copyright (c) 2026 Arjun Barrett (fflate); Copyright 2017 Andrey Sitnik (nanoid) |
 
 The MIT licence text below applies to every MIT package in this table, with the copyright lines given here.
 
