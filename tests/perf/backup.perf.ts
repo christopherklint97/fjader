@@ -13,7 +13,7 @@ import { test } from '../persistent-context'
 import { desktop } from '../viewports'
 import { budgets } from './budgets'
 import { FIXTURE } from './fixture-shape'
-import { median, report, withCpuThrottle } from './measure'
+import { longestTask, median, observeLongestTask, report, withCpuThrottle } from './measure'
 
 const FIXTURE_FILE = path.join(import.meta.dirname, '..', '..', 'dist-harness', 'fixture.fjader')
 const RUNS = 5
@@ -24,22 +24,6 @@ test.use(desktop)
 interface Timing {
 	__start: number
 	__end: number
-	__longest: number
-}
-
-/** Records the longest main-thread task on this page from now on. */
-function observeLongTasks(page: Page): Promise<void> {
-	return page.evaluate(() => {
-		const w = window as unknown as Timing
-		w.__longest = 0
-		try {
-			new PerformanceObserver((list) => {
-				for (const entry of list.getEntries()) w.__longest = Math.max(w.__longest, entry.duration)
-			}).observe({ type: 'longtask', buffered: false })
-		} catch {
-			// Long task entries exist in Chromium only.
-		}
-	})
 }
 
 /** Starts a measure at the next event of this type. */
@@ -67,9 +51,6 @@ async function elapsed(page: Page): Promise<number> {
 	return end - start
 }
 
-const longest = (page: Page) =>
-	page.evaluate(() => (window as unknown as { __longest: number }).__longest)
-
 test('export and restore the fixture as a backup', async ({ page }) => {
 	test.setTimeout(300_000)
 	const chromium = test.info().project.name === 'perf-chromium'
@@ -91,7 +72,7 @@ test('export and restore the fixture as a backup', async ({ page }) => {
 			return create(object)
 		}
 	})
-	await observeLongTasks(page)
+	await observeLongestTask(page)
 	await withCpuThrottle(page, 4)
 
 	const exports: number[] = []
@@ -111,7 +92,7 @@ test('export and restore the fixture as a backup', async ({ page }) => {
 	report('backup-export', median(exports), budgets.backup.export.phone)
 	report('backup-size-mb', statSync(file).size / 2 ** 20, budgets.backup.sizeMb.phone)
 	if (chromium) {
-		report('backup-export-longest-task', await longest(page), budgets.backup.longestTask.phone)
+		report('backup-export-longest-task', await longestTask(page), budgets.backup.longestTask.phone)
 	}
 
 	// A fresh library page, so that closing the project is not counted in the restore.
@@ -119,7 +100,7 @@ test('export and restore the fixture as a backup', async ({ page }) => {
 	await expectLibrary(page)
 	await page.reload()
 	await expectLibrary(page)
-	await observeLongTasks(page)
+	await observeLongestTask(page)
 	await withCpuThrottle(page, 4)
 	const restores: number[] = []
 	for (let i = 1; i <= RUNS; i++) {
@@ -143,6 +124,6 @@ test('export and restore the fixture as a backup', async ({ page }) => {
 	}
 	report('backup-restore', median(restores), budgets.backup.restore.phone)
 	if (chromium) {
-		report('backup-restore-longest-task', await longest(page), budgets.backup.longestTask.phone)
+		report('backup-restore-longest-task', await longestTask(page), budgets.backup.longestTask.phone)
 	}
 })
