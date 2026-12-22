@@ -5,7 +5,7 @@ import type { ProjectId } from '../../../model/types'
 import type { BackupExport } from '../../protocol'
 import { compactAll } from '../compact'
 import { type Ctx, ownBuffer, WithTransfer } from '../context'
-import { num, scalar } from '../db'
+import { type Db, num, scalar } from '../db'
 import type { WorkerEnv } from '../env'
 import { failure } from '../errors'
 import { databaseBytes } from '../info'
@@ -76,26 +76,57 @@ export const backupHandlers = {
 	},
 
 	/** `PRAGMA quick_check`: ok, or what it found. */
-	async check(ctx: Ctx): Promise<{ ok: boolean; detail: string }> {
-		let rows: unknown[][]
-		try {
-			rows = await ctx.db.all('PRAGMA quick_check')
-		} catch (error) {
-			return { ok: false, detail: String(error instanceof Error ? error.message : error) }
-		}
-		const detail = rows.map((row) => String(row[0])).join('\n')
-		return { ok: detail === 'ok', detail }
+	check(ctx: Ctx): Promise<{ ok: boolean; detail: string }> {
+		return quickCheck(ctx.db)
 	},
+}
+
+const message = (error: unknown) => String(error instanceof Error ? error.message : error)
+
+async function quickCheck(db: Db): Promise<{ ok: boolean; detail: string }> {
+	let rows: unknown[][]
+	try {
+		rows = await db.all('PRAGMA quick_check')
+	} catch (error) {
+		return { ok: false, detail: message(error) }
+	}
+	const detail = rows.map((row) => String(row[0])).join('\n')
+	return { ok: detail === 'ok', detail }
 }
 
 /** The project's database file as SQLite would read it, without opening the database: the main
  * file with the committed frames of its write-ahead log applied. The caller holds the lock. */
+async function projectBytes(env: WorkerEnv, projectId: ProjectId): Promise<Uint8Array> {
+	const files = await env.readDatabaseFiles(projectId)
+	if (!files) throw failure('not-found', `no project ${projectId}`)
+	return applyWal(files.main, files.wal)
+}
+
 export async function readProjectFile(
 	env: WorkerEnv,
 	projectId: ProjectId,
 ): Promise<WithTransfer<Uint8Array>> {
-	const files = await env.readDatabaseFiles(projectId)
-	if (!files) throw failure('not-found', `no project ${projectId}`)
-	const bytes = ownBuffer(applyWal(files.main, files.wal))
+	const bytes = ownBuffer(await projectBytes(env, projectId))
 	return new WithTransfer(bytes, [bytes.buffer])
+}
+
+/** `PRAGMA quick_check` on a copy of the project's file in memory, so that the project itself is
+ * neither opened, migrated nor written (the storage settings check projects that are not open).
+ * The caller holds the lock. */
+export async function checkProjectFile(
+	env: WorkerEnv,
+	projectId: ProjectId,
+): Promise<{ ok: boolean; detail: string }> {
+	const bytes = await projectBytes(env, projectId)
+	let copy: Db
+	try {
+		copy = await env.openInMemory(bytes)
+	} catch (error) {
+		return { ok: false, detail: message(error) }
+	}
+	try {
+		return await quickCheck(copy)
+	} finally {
+		await copy.close()
+	}
 }

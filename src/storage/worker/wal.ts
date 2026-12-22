@@ -85,7 +85,12 @@ export function committedFrames(
 export function applyWal(main: Uint8Array, wal: Uint8Array | null): Uint8Array {
 	const frames = wal ? committedFrames(wal) : null
 	if (!frames) return main
-	const { pageSize, pages, dbPages } = frames
+	const { pageSize, pages } = frames
+	// A database grows only by pages written to the log, so a size beyond both the main file and
+	// the highest logged page is damage; it must not decide how much memory is taken.
+	let limit = Math.ceil(main.byteLength / pageSize)
+	for (const pgno of pages.keys()) limit = Math.max(limit, pgno)
+	const dbPages = Math.min(frames.dbPages, limit)
 	const out = new Uint8Array(dbPages * pageSize)
 	out.set(main.subarray(0, Math.min(main.byteLength, out.byteLength)))
 	for (const [pgno, page] of pages) {

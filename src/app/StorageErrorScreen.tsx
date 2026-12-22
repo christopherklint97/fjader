@@ -2,7 +2,8 @@
 // (architecture.md section 12). The library shows it under its own heading; the project screen
 // shows it in place of the project.
 import { type ReactNode, useState } from 'react'
-import { downloadProjectFile } from '../features/backup/project-file'
+import { needsFreshTap } from '../features/backup/flow'
+import { type ProjectFile, readProjectFile, saveProjectFile } from '../features/backup/project-file'
 import { type MessageKey, t } from '../i18n'
 import { reloadApp } from '../platform/lifecycle'
 import type { StorageErrorCode } from '../storage/protocol'
@@ -43,6 +44,7 @@ export function StorageErrorScreen({
 }: StorageErrorScreenProps) {
 	const [downloadProblem, setDownloadProblem] = useState<string | null>(null)
 	const [downloading, setDownloading] = useState(false)
+	const [ready, setReady] = useState<ProjectFile | null>(null)
 	const [title, body] = (code && TEXT[code]) ?? (['storage.io.title', 'storage.io.body'] as const)
 	const Heading = level === 2 ? 'h2' : 'h3'
 	const actions: ReactNode[] = []
@@ -54,29 +56,45 @@ export function StorageErrorScreen({
 		)
 	}
 	if (projectId && code && DOWNLOADABLE.includes(code)) {
+		const reason = (error: unknown) => (error instanceof Error ? error.message : String(error))
+		const save = (file: ProjectFile) => {
+			setReady(null)
+			return saveProjectFile(file).catch((error: unknown) => {
+				if (error instanceof DOMException && error.name === 'AbortError') return
+				setDownloadProblem(t('storage.saveFailed', { message: reason(error) }))
+			})
+		}
 		actions.push(
-			<button
-				key="download"
-				type="button"
-				className="fj-button fj-button--primary"
-				disabled={downloading}
-				onClick={() => {
-					setDownloading(true)
-					setDownloadProblem(null)
-					downloadProjectFile(projectId)
-						.catch((error: unknown) => {
-							if (error instanceof DOMException && error.name === 'AbortError') return
-							setDownloadProblem(
-								t('storage.downloadFailed', {
-									message: error instanceof Error ? error.message : String(error),
-								}),
-							)
-						})
-						.finally(() => setDownloading(false))
-				}}
-			>
-				{t('storage.download')}
-			</button>,
+			ready ? (
+				// The share sheet needs a fresh tap once the read has outlived the first one.
+				<button
+					key="share"
+					type="button"
+					className="fj-button fj-button--primary"
+					onClick={() => void save(ready)}
+				>
+					{t('backup.share')}
+				</button>
+			) : (
+				<button
+					key="download"
+					type="button"
+					className="fj-button fj-button--primary"
+					disabled={downloading}
+					onClick={() => {
+						setDownloading(true)
+						setDownloadProblem(null)
+						readProjectFile(projectId)
+							.then((file) => (needsFreshTap() ? setReady(file) : save(file)))
+							.catch((error: unknown) => {
+								setDownloadProblem(t('storage.downloadFailed', { message: reason(error) }))
+							})
+							.finally(() => setDownloading(false))
+					}}
+				>
+					{t('storage.download')}
+				</button>
+			),
 		)
 	}
 	if (onRetry && (code === undefined || code === 'io' || code === 'quota')) {
@@ -102,7 +120,9 @@ export function StorageErrorScreen({
 			<Heading className="fj-problem__title">{t(title)}</Heading>
 			<p className="fj-problem__body">{t(body, { message })}</p>
 			{actions.length > 0 ? <div className="fj-actions">{actions}</div> : null}
-			{downloadProblem ? <p className="fj-problem__body">{downloadProblem}</p> : null}
+			<p className="fj-problem__body" role="status">
+				{downloadProblem}
+			</p>
 		</section>
 	)
 }

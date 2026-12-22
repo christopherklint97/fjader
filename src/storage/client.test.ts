@@ -239,6 +239,19 @@ describe('projectFile (package 13)', () => {
 		expect(code).toBe('not-found')
 		await client.open({ projectId: 'p1', create: { title: 'T', lang: 'en' } })
 	})
+
+	test('checkProject: a closed project in a worker of its own, the open one in its worker', async () => {
+		await client.open({ projectId: 'p1', create: { title: 'T', lang: 'en' } })
+		await client.close()
+		const before = spawned.length
+		expect(await client.checkProject('p1')).toEqual({ ok: true, detail: 'ok' })
+		expect(spawned.length).toBe(before + 1)
+		await client.open({ projectId: 'p1' })
+		expect(await client.checkProject('p1')).toEqual({ ok: true, detail: 'ok' })
+		expect(spawned.length).toBe(before + 2)
+		const other = await client.checkProject('p2').catch((e: StorageRequestError) => e.code)
+		expect(other).toBe('invalid')
+	})
 })
 
 describe('restart (18)', () => {

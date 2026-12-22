@@ -664,6 +664,14 @@ export class MemoryStorageClient implements StorageClient {
 		}
 		return new TextEncoder().encode(JSON.stringify(this.meta))
 	}
+
+	async checkProject(projectId: ProjectId): Promise<{ ok: boolean; detail: string }> {
+		await this.enter('checkProject', false)
+		if (projectId !== this.projectId || !this.meta) {
+			throw new MemoryStorageError('not-found', `no project ${projectId}`)
+		}
+		return { ok: true, detail: 'ok' }
+	}
 }
 
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {

@@ -106,6 +106,8 @@ export const en = {
 	'backup.exporting': 'Exporting the backup…',
 	'backup.done': 'Backup saved: {name}',
 	'backup.failed': 'The backup failed: {message}',
+	'backup.unrecorded':
+		'Backup saved: {name}. Its date could not be recorded, so the reminder may come back.',
 	'backup.readyTitle': 'Export backup',
 	'backup.ready': 'The backup file is ready.',
 	'backup.share': 'Share file',
@@ -142,6 +144,7 @@ export const en = {
 	'settings.untitled': 'Untitled project',
 	'storage.download': 'Download the project file',
 	'storage.downloadFailed': 'The project file could not be read: {message}',
+	'storage.saveFailed': 'The project file could not be saved: {message}',
 	'dialog.close': 'Close',
 	'toast.dismiss': 'Dismiss',
 	'update.ready': 'A new version is ready',

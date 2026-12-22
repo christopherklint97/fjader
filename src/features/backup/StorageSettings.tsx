@@ -221,7 +221,12 @@ function ProjectsSection({
 												type="button"
 												className="fj-button"
 												disabled={state?.kind === 'running'}
-												aria-label={t('settings.checkProject', { title })}
+												// The name holds the visible text (WCAG 2.5.3) and the project.
+												aria-label={
+													state?.kind === 'running'
+														? undefined
+														: t('settings.checkProject', { title })
+												}
 												onClick={() => void check(row)}
 											>
 												{state?.kind === 'running' ? t('settings.checking') : t('settings.check')}

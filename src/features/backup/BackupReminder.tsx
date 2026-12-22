@@ -1,6 +1,6 @@
 // The backup reminder in the project (docs/specs/13-backup.md, "Reminder"): shown when backupDue
 // holds, as a polite live region that never takes focus. Dismissing hides it until the next day.
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { t } from '../../i18n'
 import { useProject } from '../../project'
 import { startBackup } from './flow'
@@ -39,6 +39,25 @@ export function reminderText(lastBackupAt: number | null, now: number): string {
 	})
 }
 
+/** The time, renewed hourly and when the page is shown again, so that a project left open
+ * past the seven days or past midnight updates the reminder and the dismissal day. */
+function useNow(): number {
+	const [now, setNow] = useState(() => Date.now())
+	useEffect(() => {
+		const renew = () => setNow(Date.now())
+		const timer = setInterval(renew, 60 * 60 * 1000)
+		const onVisible = () => {
+			if (document.visibilityState === 'visible') renew()
+		}
+		document.addEventListener('visibilitychange', onVisible)
+		return () => {
+			clearInterval(timer)
+			document.removeEventListener('visibilitychange', onVisible)
+		}
+	}, [])
+	return now
+}
+
 export function BackupReminder() {
 	const project = useProject()
 	const projectId = project.store.meta().projectId
@@ -48,7 +67,7 @@ export function BackupReminder() {
 		() => project.store.totalWords(),
 		() => project.store.totalWords(),
 	)
-	const now = Date.now()
+	const now = useNow()
 	const today = localDay(now)
 	const [dismissed, setDismissed] = useState(() => dismissedOn(projectId))
 	const due = backupDue(status, words, now) && dismissed !== today

@@ -1,7 +1,7 @@
 // What the storage settings read: sizes as the writer sees them, the browser's persistence
 // answer, and the check of a project that is not open here.
 import type { ProjectId } from '../../model/types'
-import { clientLockName, createStorageClient, StorageRequestError } from '../../storage/client'
+import { clientLockName, createStorageClient } from '../../storage/client'
 import { lockName } from '../../storage/worker/env'
 
 const SIZE = new Intl.NumberFormat('en', { maximumSignificantDigits: 3 })
@@ -57,20 +57,9 @@ async function inUse(id: ProjectId): Promise<boolean> {
 	)
 }
 
-/** `check()` on a project that is not open in this tab: opens it in a client of its own. */
+/** `check()` on a project that is not open in this tab: a check of a copy of its file, so the
+ * project is neither opened, migrated nor written. */
 export async function checkStoredProject(id: ProjectId): Promise<{ ok: boolean; detail: string }> {
 	if (await inUse(id).catch(() => false)) throw new ProjectInUse()
-	const client = createStorageClient()
-	try {
-		await client.open({ projectId: id })
-		return await client.check()
-	} catch (error) {
-		// A project that does not open has a problem; that is the check's answer.
-		if (error instanceof StorageRequestError && error.code !== 'io') {
-			return { ok: false, detail: `${error.code}: ${error.message}` }
-		}
-		throw error
-	} finally {
-		await client.close().catch(() => {})
-	}
+	return createStorageClient().checkProject(id)
 }

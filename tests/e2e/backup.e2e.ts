@@ -228,6 +228,72 @@ test.describe('backup round trip', () => {
 	})
 })
 
+test('the raw file of a project whose tab ended without closing it holds its committed changes', async ({
+	page,
+}) => {
+	test.setTimeout(120_000)
+	await harnessPage(page)
+	const id = await page.evaluate(() => window.harness.newProjectId())
+	// Another tab types into the project and ends without closing it: its last commits are in
+	// the write-ahead log only.
+	const other = await page.context().newPage()
+	await harnessPage(other)
+	const expected = await other.evaluate(async (id) => {
+		const h = window.harness
+		const s = await h.session(id, { create: 'Left open', seed: 9 })
+		await s.sql('PRAGMA wal_autocheckpoint = 0')
+		await s.durable(s.type(30))
+		return { sceneId: s.sceneId, text: s.typist.text() }
+	}, id)
+	// While that tab has it, the read is refused at once rather than waiting.
+	const refused = await page.evaluate(async (id) => {
+		const started = performance.now()
+		const code = await window.harness
+			.createStorageClient()
+			.projectFile(id)
+			.then(
+				() => 'read',
+				(e: { code?: string }) => e.code,
+			)
+		return { code, ms: performance.now() - started }
+	}, id)
+	expect(refused.code).toBe('io')
+	expect(refused.ms).toBeLessThan(5000)
+	await other.close()
+
+	const result = await page.evaluate(
+		async ({ id, sceneId }) => {
+			const h = window.harness
+			// The ended tab's worker lets go of the files shortly after the tab closes.
+			let bytes: Uint8Array | null = null
+			for (let i = 0; i < 50 && !bytes; i++) {
+				bytes = await h
+					.createStorageClient()
+					.projectFile(id)
+					.catch(() => null)
+				if (!bytes) await new Promise((r) => setTimeout(r, 200))
+			}
+			if (!bytes) throw new Error('the file could not be read')
+			let wal = -1
+			for (let i = 0; i < 50 && wal < 0; i++) {
+				const files = await h.dbFiles(id).catch(() => null)
+				if (files) wal = files.find((f) => f.name === '/project.db-wal')?.size ?? 0
+				else await new Promise((r) => setTimeout(r, 200))
+			}
+			const restored = h.createStorageClient()
+			await restored.open({ projectId: h.newProjectId(), importFrom: bytes })
+			const [doc] = await restored.openDocs([sceneId])
+			await restored.close()
+			return { wal, lastSeq: doc?.lastSeq ?? -1, text: doc ? h.storedText(doc) : null }
+		},
+		{ id, sceneId: expected.sceneId },
+	)
+	// The log held the changes (pool files have a 4096-byte header), and the file carries them.
+	expect(result.wal).toBeGreaterThan(4096)
+	expect(result.lastSeq).toBe(30)
+	expect(result.text).toBe(expected.text)
+})
+
 test('11: moving, renaming and adding scenes after a backup each mark the project changed', async ({
 	page,
 }) => {
@@ -294,6 +360,7 @@ test.describe('the app', () => {
 		const reminder = page.locator('.fj-backup-reminder')
 		await expect(reminder).toContainText('This project has never been backed up.')
 		await expect(reminder).toHaveAttribute('role', 'status')
+		await expectNoA11yViolations(page)
 
 		const downloading = page.waitForEvent('download', { timeout: 120_000 })
 		await page.getByRole('button', { name: 'Project menu' }).click()

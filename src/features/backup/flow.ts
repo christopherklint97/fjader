@@ -19,8 +19,9 @@ export interface FlowOptions {
 	needsTap?: () => boolean
 }
 
-/** A share sheet opens only while the tap that started it still counts. */
-function defaultNeedsTap(): boolean {
+/** True when a share sheet would not open now: it opens only while the tap that started it
+ * still counts, and some work has run since. */
+export function needsFreshTap(): boolean {
 	if (!isTouch() || typeof navigator === 'undefined' || typeof navigator.canShare !== 'function') {
 		return false
 	}
@@ -43,6 +44,11 @@ function subscribeReady(listener: () => void): () => void {
 	return () => listeners.delete(listener)
 }
 
+/** The backup waiting for "Share file", if any. */
+export function readyBackup(): PreparedBackup | null {
+	return ready?.backup ?? null
+}
+
 /** The backup waiting for "Share file", for this project, or null. */
 export function useReadyBackup(project: Source): PreparedBackup | null {
 	const current = useSyncExternalStore(
@@ -53,7 +59,10 @@ export function useReadyBackup(project: Source): PreparedBackup | null {
 	return current && current.project.storage === project.storage ? current.backup : null
 }
 
-export function dropReadyBackup(): void {
+/** Drops the backup waiting for "Share file"; with a project, only if it is that project's
+ * (when the project closes, its bytes are not kept). */
+export function dropReadyBackup(project?: Source): void {
+	if (!ready || (project && ready.project.storage !== project.storage)) return
 	setReady(null)
 }
 
@@ -69,11 +78,12 @@ export async function finishBackup(
 	project: Source,
 	backup: PreparedBackup,
 	options: FlowOptions = {},
-): Promise<'saved' | 'cancelled'> {
+): Promise<'saved' | 'cancelled' | 'unrecorded'> {
 	setReady(null)
 	try {
 		const result = await deliverBackup(project.storage, backup, options.save ?? saveFile)
 		if (result === 'saved') showToast(t('backup.done', { name: backup.name }))
+		if (result === 'unrecorded') showToast(t('backup.unrecorded', { name: backup.name }), 0)
 		return result
 	} finally {
 		await backupStatusOf(project).refresh()
@@ -84,14 +94,14 @@ export async function finishBackup(
 export async function startBackup(
 	project: Source,
 	options: FlowOptions = {},
-): Promise<'saved' | 'cancelled' | 'ready' | 'busy' | 'failed'> {
+): Promise<'saved' | 'cancelled' | 'unrecorded' | 'ready' | 'busy' | 'failed'> {
 	if (running.has(project.storage)) return 'busy'
 	running.add(project.storage)
 	const progress = showToast(t('backup.exporting'), 0)
 	try {
 		const backup = await prepareBackup(project.storage, project.store.meta().title)
 		dismissToast(progress)
-		if ((options.needsTap ?? defaultNeedsTap)()) {
+		if ((options.needsTap ?? needsFreshTap)()) {
 			setReady({ project, backup })
 			return 'ready'
 		}

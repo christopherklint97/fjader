@@ -137,7 +137,9 @@ class Client implements StorageClient {
 	}
 
 	/** Takes the client lock of the project, reporting lock-waiting while another tab has it. */
-	private async takeClientLock(projectId: ProjectId): Promise<void> {
+	/** Takes the project's client lock. With `wait` false, a lock held elsewhere rejects with
+	 * `io` instead of waiting for it. */
+	private async takeClientLock(projectId: ProjectId, wait = true): Promise<void> {
 		const locks = lockManager()
 		if (!locks) return
 		let release = () => {}
@@ -152,6 +154,10 @@ class Client implements StorageClient {
 			locks
 				.request(clientLockName(projectId), { ifAvailable: true }, (lock) => {
 					if (lock) return hold()
+					if (!wait) {
+						failed(storageError('io', 'the project is open in another tab or window'))
+						return null
+					}
 					this.emit({ type: 'lock-waiting' })
 					locks.request(clientLockName(projectId), hold).catch(failed)
 					return null
@@ -491,17 +497,27 @@ class Client implements StorageClient {
 		return this.request<Awaited<ReturnType<StorageClient['check']>>>('check')
 	}
 
-	/** With this project open, through its worker; with none open, through a worker started for
-	 * the read alone, which takes the project's locks like an open would and ends afterwards. */
-	async projectFile(projectId: ProjectId): Promise<Uint8Array> {
+	projectFile(projectId: ProjectId): Promise<Uint8Array> {
 		if (this.projectId === projectId) return this.request<Uint8Array>('projectFile', [projectId])
+		return this.withoutOpening<Uint8Array>('projectFile', projectId)
+	}
+
+	checkProject(projectId: ProjectId): Promise<{ ok: boolean; detail: string }> {
+		if (this.projectId === projectId) return this.check()
+		return this.withoutOpening('checkProject', projectId)
+	}
+
+	/** A request on a project that is not open here, through a worker started for it alone, which
+	 * takes the project's locks like an open would and ends afterwards. Rejects with `io` at once
+	 * when another tab or window has the project. */
+	private async withoutOpening<T>(method: string, projectId: ProjectId): Promise<T> {
 		if (this.opening || this.worker || this.projectId !== null) {
 			throw storageError('invalid', 'another project is open; close it first')
 		}
 		if (!this.available()) throw storageError('unavailable', 'this browser offers no OPFS')
 		this.opening = true
 		try {
-			await this.takeClientLock(projectId)
+			await this.takeClientLock(projectId, false)
 			let worker: WorkerLike
 			try {
 				worker = this.spawn()
@@ -509,7 +525,7 @@ class Client implements StorageClient {
 				throw storageError('unavailable', `the storage worker failed to start: ${String(error)}`)
 			}
 			try {
-				return await this.post<Uint8Array>(worker, 'projectFile', [projectId])
+				return await this.post<T>(worker, method, [projectId])
 			} finally {
 				if (this.worker === worker) this.dispose(storageError('io', 'the read is over'))
 			}

@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 import { memoryProject, tick, typeAtEnd } from '../../project/test-helpers'
 import { currentToasts } from '../../ui/toasts'
-import { finishBackup, startBackup } from './flow'
+import { dropReadyBackup, finishBackup, readyBackup, startBackup } from './flow'
 import { backupDue } from './reminder'
 import { BACKUP_MIME, backupFileName } from './run-backup'
 import { backupStatusOf, createBackupStatus } from './status'
@@ -103,6 +103,29 @@ describe('startBackup', () => {
 		expect((await client.getMeta()).changedSinceBackup).toBe(false)
 	})
 
+	test('a waiting backup is dropped when its project closes, not when another does', async () => {
+		const { project } = await changedProject()
+		const other = await memoryProject()
+		expect(await startBackup(project, { needsTap: () => true })).toBe('ready')
+		const waiting = () => readyBackup()
+		expect(waiting()).not.toBeNull()
+		dropReadyBackup(other.project)
+		expect(waiting()).not.toBeNull()
+		dropReadyBackup(project)
+		expect(waiting()).toBeNull()
+	})
+
+	test('a saved file whose date cannot be recorded is reported as saved', async () => {
+		const { client, project } = await changedProject()
+		client.failNext('markBackedUp')
+		const result = await startBackup(project, { needsTap: never, save: async () => {} })
+		expect(result).toBe('unrecorded')
+		expect(currentToasts().some((toast) => toast.message.includes('could not be recorded'))).toBe(
+			true,
+		)
+		expect((await client.getMeta()).changedSinceBackup).toBe(true)
+	})
+
 	test('a second start while one runs does nothing', async () => {
 		const { project } = await changedProject()
 		let release = () => {}
@@ -118,6 +141,56 @@ describe('startBackup', () => {
 		release()
 		expect(await first).toBe('saved')
 	})
+})
+
+describe('11: tree changes through the project store after a backup', () => {
+	const saveNothing = async () => {}
+	const cases: [string, (setup: Awaited<ReturnType<typeof memoryProject>>) => Promise<void>][] = [
+		['moving a scene', ({ project, first }) => project.store.move(first, null, null)],
+		['renaming a scene', ({ project, first }) => project.store.update(first, { title: 'New' })],
+		[
+			'importNodes ("Add to project")',
+			({ project }) => {
+				const now = Date.now()
+				return project.store.importNodes([
+					{
+						id: crypto.randomUUID(),
+						parentId: null,
+						ord: 'z0',
+						kind: 'scene',
+						title: 'Imported',
+						synopsis: '',
+						status: 'none',
+						labels: [],
+						words: 0,
+						chars: 0,
+						blocks: 0,
+						createdAt: now,
+						updatedAt: now,
+						trashedAt: null,
+					},
+				])
+			},
+		],
+	]
+	for (const [name, change] of cases) {
+		test(`${name} brings the reminder back`, async () => {
+			const setup = await changedProject()
+			const { project } = setup
+			const status = createBackupStatus(project, 5)
+			const off = status.subscribe(() => {})
+			expect(await startBackup(project, { needsTap: never, save: saveNothing })).toBe('saved')
+			await status.refresh()
+			expect(status.get().changedSinceBackup).toBe(false)
+			await change(setup)
+			await tick(30)
+			expect(status.get().changedSinceBackup).toBe(true)
+			// A week and a day after the backup, with changes: due.
+			const later = (status.get().lastBackupAt ?? 0) + 8 * 24 * 60 * 60 * 1000
+			expect(backupDue(status.get(), 100, later)).toBe(true)
+			off()
+		})
+	}
 })
 
 describe('backup status', () => {

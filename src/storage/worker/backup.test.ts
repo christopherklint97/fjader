@@ -2,7 +2,15 @@
 // (docs/specs/13-backup.md, criteria 1 to 6 and 10 on the Node side), over Bun's SQLite.
 import { Database } from 'bun:sqlite'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+	existsSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { keyBetween } from '../../model/order'
@@ -48,6 +56,13 @@ async function rejection(promise: Promise<unknown>): Promise<StorageError> {
 		return error as StorageError
 	}
 	throw new Error('expected a rejection')
+}
+
+/** A registered test migration (criterion 6). */
+const addColumn: Migration = {
+	version: 2,
+	objects: [...OBJECTS_1],
+	up: (db: Db) => db.exec("ALTER TABLE node ADD COLUMN colour TEXT NOT NULL DEFAULT ''"),
 }
 
 const TABLES = ['meta', 'node', 'doc_state', 'doc_update', 'doc_text', 'snapshot', 'bookmark']
@@ -195,11 +210,6 @@ describe('exportBackup', () => {
 		await richProject(t)
 		const before = await content(t.db())
 		const backup = await t.call<BackupExport>('exportBackup')
-		const addColumn: Migration = {
-			version: 2,
-			objects: [...OBJECTS_1],
-			up: (db: Db) => db.exec("ALTER TABLE node ADD COLUMN colour TEXT NOT NULL DEFAULT ''"),
-		}
 		const r = start({ ...FAST, migrations: [...MIGRATIONS, addColumn] })
 		await r.open({ projectId: 'restored', importFrom: backup.bytes })
 		expect(await r.db().all('PRAGMA user_version')).toEqual([[2]])
@@ -216,8 +226,15 @@ describe('exportBackup', () => {
 		t.faults.failCommits = 100
 		t.append(scene.id, u.seq, u.bytes)
 		const error = await rejection(t.call('exportBackup'))
-		expect(error.code).not.toBe('not-implemented')
+		expect(['io', 'quota']).toContain(error.code)
+		expect(error.message).toContain('injected failure')
+		// The update stays queued: the next export carries it.
 		t.faults.failCommits = 0
+		const backup = await t.call<BackupExport>('exportBackup')
+		const r = start()
+		await r.open({ projectId: 'restored', importFrom: backup.bytes })
+		const [restored] = await r.call<StoredDoc[]>('openDocs', [scene.id])
+		expect(restored?.lastSeq).toBe(u.seq)
 	})
 })
 
@@ -368,5 +385,46 @@ describe('projectFile', () => {
 		const t = start()
 		await createProject(t)
 		expect((await rejection(t.call('projectFile', 'other'))).code).toBe('invalid')
+	})
+})
+
+describe('checkProject', () => {
+	const read = (file: string) => new Uint8Array(readFileSync(file))
+
+	test('13: a healthy closed project checks ok, and nothing of it is opened or written', async () => {
+		const t = start()
+		await createProject(t)
+		await t.call('close')
+		const before = read(env.dbFile('p1'))
+		const files = () => readdirSync(path.dirname(env.dbFile('p1'))).sort()
+		const names = files()
+		expect(await start().call('checkProject', 'p1')).toEqual({ ok: true, detail: 'ok' })
+		expect(read(env.dbFile('p1'))).toEqual(before)
+		expect(files()).toEqual(names)
+		expect(locks.isHeld('fjader:project:p1')).toBe(false)
+	})
+
+	test('a project of an older schema is checked, not migrated', async () => {
+		const t = start()
+		await createProject(t)
+		await t.call('close')
+		const before = read(env.dbFile('p1'))
+		const newer = start({ ...FAST, migrations: [...MIGRATIONS, addColumn] })
+		expect(await newer.call('checkProject', 'p1')).toEqual({ ok: true, detail: 'ok' })
+		expect(read(env.dbFile('p1'))).toEqual(before)
+	})
+
+	test('a damaged file is reported, not thrown', async () => {
+		const t = start()
+		await createProject(t)
+		await t.call('close')
+		const bytes = read(env.dbFile('p1'))
+		// A b-tree page full of noise: the header still says SQLite.
+		const pageSize = (bytes[16] ?? 0) * 256 + (bytes[17] ?? 0)
+		bytes.fill(0xa5, pageSize * 2, pageSize * 3)
+		writeFileSync(env.dbFile('p1'), bytes)
+		const result = await start().call<{ ok: boolean; detail: string }>('checkProject', 'p1')
+		expect(result.ok).toBe(false)
+		expect(result.detail).not.toBe('')
 	})
 })

@@ -52,13 +52,18 @@ export async function deliverBackup(
 	storage: StorageClient,
 	backup: PreparedBackup,
 	save: SaveFile,
-): Promise<'saved' | 'cancelled'> {
+): Promise<'saved' | 'cancelled' | 'unrecorded'> {
 	try {
 		await save(backup.name, backup.bytes, BACKUP_MIME)
 	} catch (error) {
 		if (isAbort(error)) return 'cancelled'
 		throw error
 	}
-	await storage.markBackedUp({ exportedAt: backup.exportedAt, token: backup.token })
+	try {
+		await storage.markBackedUp({ exportedAt: backup.exportedAt, token: backup.token })
+	} catch {
+		// The file is saved; only its date is not recorded, so the reminder may come back early.
+		return 'unrecorded'
+	}
 	return 'saved'
 }

@@ -114,4 +114,40 @@ describe('applyWal', () => {
 		expect(applyWal(main, new Uint8Array(32))).toBe(main)
 		db.close()
 	})
+
+	test('a commit claiming a size beyond every page it has is held to the pages there are', () => {
+		const { db, file } = walDatabase()
+		db.run('PRAGMA wal_checkpoint(TRUNCATE)')
+		insert(db, 0, 50)
+		const main = read(file)
+		const wal = new Uint8Array(read(`${file}-wal`))
+		const view = new DataView(wal.buffer)
+		const pageSize = view.getUint32(8)
+		const frame = 24 + pageSize
+		const frames = (wal.byteLength - 32) / frame
+		// The last frame commits; it now claims a database of 2^31 pages. Every frame's checksum
+		// is written again, as SQLite would have (native byte order, little-endian magic).
+		const big = view.getUint32(0) === 0x377f0683
+		view.setUint32(32 + (frames - 1) * frame + 4, 0x7fffffff)
+		let s0 = view.getUint32(24)
+		let s1 = view.getUint32(28)
+		const sum = (at: number, length: number) => {
+			for (let i = at; i < at + length; i += 8) {
+				s0 = (s0 + view.getUint32(i, !big) + s1) >>> 0
+				s1 = (s1 + view.getUint32(i + 4, !big) + s0) >>> 0
+			}
+		}
+		for (let f = 0; f < frames; f++) {
+			const at = 32 + f * frame
+			sum(at, 8)
+			sum(at + 24, pageSize)
+			view.setUint32(at + 16, s0)
+			view.setUint32(at + 20, s1)
+		}
+		expect(committedFrames(wal)?.dbPages).toBe(0x7fffffff)
+		const merged = applyWal(main, wal)
+		expect(merged.byteLength).toBeLessThanOrEqual(Math.max(main.byteLength, frames * pageSize))
+		expect(rows(merged)).toEqual({ count: 50, ok: 'ok' })
+		db.close()
+	})
 })

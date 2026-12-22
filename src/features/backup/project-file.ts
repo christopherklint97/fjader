@@ -8,11 +8,16 @@ import { listProjects } from '../../storage/library'
 import type { StorageClient } from '../../storage/protocol'
 import { BACKUP_MIME, backupFileName, type SaveFile } from './run-backup'
 
-export async function downloadProjectFile(
+export interface ProjectFile {
+	name: string
+	bytes: Uint8Array
+}
+
+/** Reads the project's file and names it after the project. */
+export async function readProjectFile(
 	projectId: ProjectId,
-	options: { save?: SaveFile; client?: StorageClient } = {},
-): Promise<void> {
-	const client = options.client ?? createStorageClient()
+	client: StorageClient = createStorageClient(),
+): Promise<ProjectFile> {
 	const bytes = await client.projectFile(projectId)
 	let title = ''
 	try {
@@ -20,9 +25,10 @@ export async function downloadProjectFile(
 	} catch {
 		// The file is named after the id then.
 	}
-	await (options.save ?? saveFile)(
-		backupFileName(title || projectId, Date.now()),
-		bytes,
-		BACKUP_MIME,
-	)
+	return { name: backupFileName(title || projectId, Date.now()), bytes }
+}
+
+/** Hands the file over: the share sheet or a download. */
+export function saveProjectFile(file: ProjectFile, save: SaveFile = saveFile): Promise<void> {
+	return save(file.name, file.bytes, BACKUP_MIME)
 }
