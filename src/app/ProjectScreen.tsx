@@ -1,15 +1,7 @@
 // The project screen (docs/specs/04-project-state.md, "Screens and regions"): it opens the project,
 // provides it to everything inside, and lays out the named regions, each with the component its
 // package owns. Under 720 CSS px the sidebar and the side panel are bottom sheets.
-import {
-	lazy,
-	Suspense,
-	useCallback,
-	useEffect,
-	useRef,
-	useState,
-	useSyncExternalStore,
-} from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ActivePaneProvider, EditorPanes } from '../editor/EditorPanes'
 import { BackupMenuItems } from '../features/backup/BackupMenuItems'
 import { BackupReminder } from '../features/backup/BackupReminder'
@@ -24,9 +16,9 @@ import { TargetsIndicator } from '../features/targets/TargetsIndicator'
 import { Toolbar } from '../features/toolbar/Toolbar'
 import { SidebarToggle } from '../features/tree/SidebarToggle'
 import { setSheetOpen, useSidebarOpen } from '../features/tree/sidebar'
+import { TreePanel } from '../features/tree/TreePanel'
 import { t } from '../i18n'
 import { useNarrow } from '../platform/env'
-import { whenIdle } from '../platform/idle'
 import { useShortcut } from '../platform/shortcuts'
 import { errorCode, openProject, type Project, ProjectContext, useProject } from '../project'
 import type { StorageErrorCode } from '../storage/protocol'
@@ -41,12 +33,6 @@ import { routeHref } from './route'
 import { NotSavingNotice, SaveIndicator } from './SaveIndicator'
 import { StorageErrorScreen } from './StorageErrorScreen'
 import { BackToLibrary, TopBar } from './TopBar'
-
-// The tree is its own chunk: on a phone it sits in a closed sheet when the project opens, and the
-// project opens sooner without it. It is fetched once the browser is idle, so the first open of the
-// sheet is not slow; a wide window that starts with the sidebar open fetches it at once.
-const loadTree = () => import('../features/tree/TreePanel')
-const TreePanel = lazy(() => loadTree().then((m) => ({ default: m.TreePanel })))
 
 type State =
 	| { kind: 'opening' }
@@ -173,7 +159,6 @@ function OpenProject() {
 	const saving = useRef(false)
 
 	useEffect(() => () => openPanel(null), [])
-	useEffect(() => whenIdle(() => void loadTree()), [])
 
 	const save = useCallback(async () => {
 		if (saving.current) return
@@ -229,17 +214,11 @@ function OpenProject() {
 						title={t('project.scenes')}
 						className="fj-sheet--tree"
 					>
-						{treeOpen ? (
-							<Suspense fallback={null}>
-								<TreePanel />
-							</Suspense>
-						) : null}
+						{treeOpen ? <TreePanel /> : null}
 					</Sheet>
 				) : treeOpen ? (
 					<aside className="fj-project__sidebar" aria-label={t('project.scenes')}>
-						<Suspense fallback={null}>
-							<TreePanel />
-						</Suspense>
+						<TreePanel />
 					</aside>
 				) : null}
 				<main className="fj-project__main">

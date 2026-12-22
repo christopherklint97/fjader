@@ -3,10 +3,10 @@
 // first opened (or at idle), so that the project opens sooner.
 import { lazy, Suspense, useEffect } from 'react'
 import { t } from '../../i18n'
-import { whenIdle } from '../../platform/idle'
 import { useShortcut } from '../../platform/shortcuts'
 import { Menu } from '../../ui/Menu'
 import { Icon } from './Icon'
+import { whenIdle } from './idle'
 import { useToggleBookmark } from './use-toggle-bookmark'
 
 const loadPanel = () => import('./BookmarksPanel')
