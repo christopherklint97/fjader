@@ -5,7 +5,13 @@ import { t } from '../../i18n'
 import { type Project, useProject } from '../../project'
 import { MenuItem } from '../../ui/Menu'
 import { showToast } from '../../ui/toasts'
-import { type BookmarkEntry, caretHasBookmark, goToBookmark, loadEntries } from './bookmarks'
+import {
+	type BookmarkEntry,
+	caretHasBookmark,
+	goToBookmark,
+	loadEntries,
+	renameBookmark,
+} from './bookmarks'
 import { Icon } from './Icon'
 import { useToggleBookmark } from './use-toggle-bookmark'
 
@@ -30,13 +36,18 @@ function Row({
 }) {
 	const { bookmark } = entry
 	const name = nameOf(entry)
+	const input = useRef<HTMLInputElement>(null)
+	// The field takes the focus once, when the rename starts.
+	useEffect(() => {
+		if (editing) input.current?.focus()
+	}, [editing])
 	const fail = (error: unknown) => showToast(t('bookmarks.failed', { message: message(error) }))
 
 	if (editing) {
 		const save = (event: FormEvent<HTMLFormElement>) => {
 			event.preventDefault()
 			const label = String(new FormData(event.currentTarget).get('label') ?? '').trim()
-			project.storage.putBookmark({ ...bookmark, label: label.slice(0, 200) }).then(() => {
+			renameBookmark(project, bookmark.id, label.slice(0, 200)).then(() => {
 				onEdit(null)
 				onChanged(bookmark.id)
 			}, fail)
@@ -50,7 +61,7 @@ function Row({
 						aria-label={t('bookmarks.nameLabel')}
 						defaultValue={bookmark.label}
 						maxLength={200}
-						ref={(el) => el?.focus()}
+						ref={input}
 					/>
 					<button type="submit" className="fj-button">
 						{t('bookmarks.save')}
@@ -135,7 +146,9 @@ export function BookmarksPanel() {
 		}
 		popover.addEventListener('toggle', onToggle)
 		// The chunk may arrive after the menu was opened.
-		if (popover.matches(':popover-open')) void refresh()
+		if (popover.matches(':popover-open')) {
+			void refresh().then(() => root.current?.querySelector<HTMLElement>('button')?.focus())
+		}
 		return () => popover.removeEventListener('toggle', onToggle)
 	}, [refresh])
 

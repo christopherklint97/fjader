@@ -7,6 +7,7 @@ import {
 	goToBookmark,
 	loadEntries,
 	paragraphRange,
+	renameBookmark,
 	toggleBookmark,
 } from './bookmarks'
 
@@ -117,5 +118,36 @@ describe('loadEntries', () => {
 		const entries = await loadEntries(project)
 		expect(entries.map((e) => [e.bookmark.label, e.excerpt])).toEqual([['Turn', '']])
 		expect(await project.storage.listBookmarks()).toHaveLength(1)
+	})
+})
+
+describe('renameBookmark', () => {
+	test('relabels the stored bookmark; one deleted meanwhile stays deleted', async () => {
+		const { project, first } = await withText('Some words.')
+		project.navigator.report('pane', { sceneId: first, offset: 0 })
+		await toggleBookmark(project)
+		const [mark] = await project.storage.listBookmarks()
+		const id = (mark as NonNullable<typeof mark>).id
+		expect(await renameBookmark(project, id, 'Turn')).toBe(true)
+		expect((await project.storage.listBookmarks())[0]?.label).toBe('Turn')
+		expect(await renameBookmark(project, id, '')).toBe(true)
+		expect((await project.storage.listBookmarks())[0]?.label).toBe('')
+		await project.storage.deleteBookmark(id)
+		expect(await renameBookmark(project, id, 'Late')).toBe(false)
+		expect(await project.storage.listBookmarks()).toEqual([])
+	})
+
+	test('a bookmark past the end of a shortened scene is still removed from the last paragraph', async () => {
+		const { project, first } = await withText('A long first paragraph of text.')
+		await project.storage.putBookmark({
+			id: 'far',
+			sceneId: first,
+			offset: 500,
+			label: '',
+			createdAt: 1,
+		})
+		project.navigator.report('pane', { sceneId: first, offset: 3 })
+		expect(await toggleBookmark(project)).toBe('removed')
+		expect(await project.storage.listBookmarks()).toEqual([])
 	})
 })

@@ -9,12 +9,22 @@
 	align-items: center;
 }
 
-/* Three buttons share a phone's top bar with the title and the project menu: 28 px wide (the
- * height stays 44 px) and no gaps between them, which leaves the title little room. */
+/* On a phone the top bar has no room for four 44 px buttons beside the title and the project
+ * menu: the navigation buttons take a row of their own under it. */
 @media (max-width: 719.98px) {
-	.fj-nav__button {
-		min-width: 1.75rem;
-		padding-inline: 0;
+	.fj-topbar:has(.fj-nav) {
+		flex-wrap: wrap;
+	}
+
+	/* The title takes what is left of its row and never wraps by itself. */
+	.fj-topbar:has(.fj-nav) .fj-topbar__title--project {
+		flex-basis: 0;
+	}
+
+	.fj-nav {
+		order: 1;
+		flex: 0 0 100%;
+		margin-left: calc(-1 * var(--space-2));
 	}
 }
 
@@ -100,14 +110,6 @@
 	flex-direction: column;
 	gap: var(--space-1);
 	min-width: min(20rem, calc(100vw - 2rem));
-}
-
-.fj-bm__heading {
-	margin: var(--space-2) 0 0;
-	padding: var(--space-2) var(--space-4) 0;
-	border-top: 1px solid var(--color-border);
-	color: var(--color-text-muted);
-	font-size: var(--font-size-1);
 }
 
 .fj-bm__none {

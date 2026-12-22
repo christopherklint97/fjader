@@ -3,13 +3,24 @@
 // (not listed) and out again, and goes with the scene when that is deleted for good (the table's
 // foreign key).
 import { manuscriptOrder } from '../../../model/tree'
-import type { SceneId } from '../../../model/types'
+import type { NodeRow, SceneId } from '../../../model/types'
 import type { Bookmark } from '../../protocol'
 import type { Ctx } from '../context'
+import { num } from '../db'
 import { failure } from '../errors'
-import { COLUMNS, rowToNode } from './tree'
 
 const MAX_LABEL = 200
+
+/** The columns manuscriptOrder reads, as a row (the rest is not needed to order scenes). */
+function treeRow(row: readonly unknown[]): NodeRow {
+	return {
+		id: String(row[0]),
+		parentId: row[1] === null ? null : String(row[1]),
+		ord: String(row[2]),
+		kind: row[3] === 'folder' ? 'folder' : 'scene',
+		trashedAt: row[4] === null ? null : Number(row[4]),
+	} as NodeRow
+}
 
 export const bookmarkHandlers = {
 	/** Bookmarks of live scenes: manuscript order, then offset. */
@@ -18,7 +29,9 @@ export const bookmarkHandlers = {
 			'SELECT id, scene_id, offset, label, created_at FROM bookmark ORDER BY offset, created_at, id',
 		)
 		if (rows.length === 0) return []
-		const nodes = (await ctx.db.all(`SELECT ${COLUMNS} FROM node`)).map(rowToNode)
+		const nodes = (await ctx.db.all('SELECT id, parent_id, ord, kind, trashed_at FROM node')).map(
+			treeRow,
+		)
 		const order = new Map<SceneId, number>(manuscriptOrder(nodes).map((id, i) => [id, i]))
 		const marks: Bookmark[] = []
 		for (const row of rows) {
@@ -67,6 +80,8 @@ export const bookmarkHandlers = {
 
 	async deleteBookmark(ctx: Ctx, id: string): Promise<void> {
 		await ctx.db.transaction(async () => {
+			// Nothing to delete is no change to the project.
+			if ((await num(ctx.db, 'SELECT count(*) FROM bookmark WHERE id = ?', [id])) === 0) return
 			await ctx.db.run('DELETE FROM bookmark WHERE id = ?', [id])
 			await ctx.markChanged()
 		})

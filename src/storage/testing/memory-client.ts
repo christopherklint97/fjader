@@ -583,7 +583,8 @@ export class MemoryStorageClient implements StorageClient {
 				(a, b) =>
 					(order.get(a.sceneId) ?? 0) - (order.get(b.sceneId) ?? 0) ||
 					a.offset - b.offset ||
-					a.createdAt - b.createdAt,
+					a.createdAt - b.createdAt ||
+					(a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
 			)
 			.map(clone)
 	}

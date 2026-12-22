@@ -8,7 +8,6 @@ import { BackupReminder } from '../features/backup/BackupReminder'
 import { ExportMenuItem } from '../features/export/ExportMenuItem'
 import { FindBar } from '../features/find/FindBar'
 import { ImportMenuItem } from '../features/import/ImportMenuItem'
-import { BookmarksMenuSection } from '../features/navigation/BookmarksMenu'
 import { NavigationControls } from '../features/navigation/NavigationControls'
 import { SearchPanel } from '../features/search/SearchPanel'
 import { SnapshotShortcut, SnapshotsMenuItem } from '../features/snapshots/SnapshotsMenuItem'
@@ -201,7 +200,6 @@ function OpenProject() {
 					<ImportMenuItem />
 					<SnapshotsMenuItem />
 					<BackupMenuItems />
-					<BookmarksMenuSection />
 					<MenuItem
 						onSelect={() => {
 							location.hash = routeHref({ screen: 'library' })

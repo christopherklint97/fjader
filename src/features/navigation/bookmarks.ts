@@ -49,7 +49,11 @@ function serialized<T>(storage: StorageClient, job: () => Promise<T>): Promise<T
 /** The bookmarks in the paragraph holding the caret. */
 function inParagraph(marks: Bookmark[], sceneId: SceneId, text: string, offset: number) {
 	const { start, end } = paragraphRange(text, offset)
-	return marks.filter((b) => b.sceneId === sceneId && b.offset >= start && b.offset <= end)
+	// A bookmark past the end of a scene that has shrunk counts as at its end.
+	return marks.filter((b) => {
+		const offset = Math.min(b.offset, text.length)
+		return b.sceneId === sceneId && offset >= start && offset <= end
+	})
 }
 
 export type ToggleResult = 'added' | 'removed' | 'none'
@@ -111,6 +115,18 @@ export async function loadEntries(project: Project): Promise<BookmarkEntry[]> {
 			return { bookmark, sceneTitle: project.store.node(bookmark.sceneId)?.title ?? '', excerpt }
 		}),
 	)
+}
+
+/** Gives a bookmark a label ('' to go back to the excerpt). Reads the bookmark again first, so that
+ * one deleted since the menu was drawn stays deleted. False when it is gone. */
+export function renameBookmark(project: Project, id: string, label: string): Promise<boolean> {
+	const { storage } = project
+	return serialized(storage, async () => {
+		const current = (await storage.listBookmarks()).find((b) => b.id === id)
+		if (!current) return false
+		await storage.putBookmark({ ...current, label })
+		return true
+	})
 }
 
 export function goToBookmark(project: Project, b: Bookmark): void {
