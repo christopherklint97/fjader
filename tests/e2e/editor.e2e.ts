@@ -8,9 +8,16 @@ import { FIXTURE } from '../perf/fixture-shape'
 import { expect, test } from '../persistent-context'
 import { usesCommand } from './app'
 
-test.skip(!existsSync(path.resolve('dist-harness/fixture.fjader')), 'needs bun run build:harness')
-// WebKit on Linux paints in software; at pixel ratio 2 each frame of a scroll measures the host.
-test.use({ deviceScaleFactor: 1 })
+// Locally the suite needs the harness build; in CI a missing fixture is a failure, not a skip.
+test.skip(
+	!process.env.CI && !existsSync(path.resolve('dist-harness/fixture.fjader')),
+	'needs bun run build:harness',
+)
+// WebKit on Linux paints in software; at pixel ratio 2 each frame of a scroll measures the host
+// more than the editor, so WebKit runs at 1. Chromium keeps the phone's 2.
+test.use({
+	deviceScaleFactor: async ({ browserName }, use) => use(browserName === 'webkit' ? 1 : 2),
+})
 
 const CARET_READY = 'fjader:caret-ready'
 
@@ -80,22 +87,13 @@ for (const mode of ['script', 'native'] as const) {
 		test.setTimeout(240_000)
 		await openFixture(page, query)
 
-		// 2: scrolling from the first scene to the last never mounts more than the window and the
-		// pinned scenes, and the document stays under 2,500 elements.
-		const run = await page.evaluate(() => {
-			const viewport = window.editor.scroller().clientHeight
-			return window.editor.scrollThrough(Math.round(viewport * 2.5))
-		})
-		expect(run.frames).toBeGreaterThan(100)
-		expect(run.excess).toBe(0)
-		expect(run.maxElements).toBeLessThanOrEqual(2500)
-
 		// 4: a jump to scenes never mounted places the caret at the offset, in view, with focus.
 		for (const [sceneId, offset] of [
 			['scene-120-3', 37],
 			[FIXTURE.bigSceneId, 30_000],
 			['scene-2-1', 0],
 		] as const) {
+			expect(await page.evaluate(() => window.editor.mounted())).not.toContain(sceneId)
 			await jump(page, sceneId, offset)
 			expect(await page.evaluate(() => window.editor.pane.selection()?.head)).toEqual({
 				sceneId,
@@ -107,6 +105,16 @@ for (const mode of ['script', 'native'] as const) {
 				focused: true,
 			})
 		}
+
+		// 2: scrolling from the first scene to the last never mounts more than the window and the
+		// pinned scenes, and the document stays under 2,500 elements.
+		const run = await page.evaluate(() => {
+			const viewport = window.editor.scroller().clientHeight
+			return window.editor.scrollThrough(Math.round(viewport * 2.5))
+		})
+		expect(run.frames).toBeGreaterThan(100)
+		expect(run.excess).toBe(0)
+		expect(run.maxElements).toBeLessThanOrEqual(2500)
 
 		// 3: the scene with the caret stays mounted 60,000 px away, and typing goes into it.
 		const pinned = 'scene-3-2'

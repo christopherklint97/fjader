@@ -38,13 +38,34 @@ export function manuscriptItems(store: ProjectStore): Item[] {
 /** The ids of `next` whose elements must be moved so that the elements end in `next` order,
  * given they are now in `previous` order: everything outside a longest increasing run of old
  * positions. Ids not in `previous` are new and always inserted. */
-export function idsToMove(previous: readonly string[], next: readonly string[]): Set<string> {
+export function idsToMove(
+	previous: readonly string[],
+	next: readonly string[],
+	keep: ReadonlySet<string> = new Set(),
+): Set<string> {
 	const oldIndex = new Map(previous.map((id, i) => [id, i]))
-	const kept: { id: string; at: number }[] = []
+	const all: { id: string; at: number }[] = []
 	for (const id of next) {
 		const at = oldIndex.get(id)
-		if (at !== undefined) kept.push({ id, at })
+		if (at !== undefined) all.push({ id, at })
 	}
+	// Ids in `keep` (a focused or composing scene: moving its element would drop focus or end
+	// the composition) stay where they are when they can. Only ids on the same side of each of
+	// them in both orders compete for the rest; the longest run then includes every kept id.
+	const fixed: number[] = []
+	for (let i = 0; i < all.length; i++) {
+		const item = all[i] as { id: string; at: number }
+		const last = fixed[fixed.length - 1]
+		if (keep.has(item.id) && (last === undefined || (all[last] as { at: number }).at < item.at)) {
+			fixed.push(i)
+		}
+	}
+	const kept = all.filter((item, i) =>
+		fixed.every((f) => {
+			const at = (all[f] as { at: number }).at
+			return i === f || (i < f && item.at < at) || (i > f && item.at > at)
+		}),
+	)
 	// Longest increasing subsequence of `at`, O(n log n).
 	const tails: number[] = [] // index into kept of the smallest tail of each length
 	const parent: number[] = new Array(kept.length).fill(-1)

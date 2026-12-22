@@ -1,5 +1,5 @@
 import '../test-dom'
-import { describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, test } from 'bun:test'
 import type { Node as PMNode } from 'prosemirror-model'
 import { TextSelection } from 'prosemirror-state'
 import { Transform } from 'prosemirror-transform'
@@ -11,9 +11,11 @@ import { plainText } from '../../model/text'
 import type { SceneId } from '../../model/types'
 import { memoryProject, paragraphs, textOf, tick } from '../../project/test-helpers'
 import type { Project } from '../../project/types'
-import { testDocument } from '../test-dom'
+import { removeTestDom, testDocument } from '../test-dom'
 import { type OutsideRanges, outsideKey } from './decorations'
 import { createSceneView, type SceneHooks } from './scene'
+
+afterAll(removeTestDom)
 
 const noop = () => {}
 

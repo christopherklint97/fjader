@@ -142,6 +142,23 @@ describe('convert', () => {
 			expectError(ydocWith(element('paragraph', {}, text('a', { highlight: {} }))), 'newer-schema')
 		})
 
+		test('an unknown attribute of a node or mark is newer-schema', () => {
+			// Binding would drop it from the stored scene at the first edit of the block.
+			expectError(ydocWith(element('paragraph', { align: 'center' }, text('a'))), 'newer-schema')
+			expectError(
+				ydocWith(
+					element(
+						'paragraph',
+						{},
+						text('a', {
+							provenance: { origin: 'ai', gen: '00000000-0000-4000-8000-000000000000', model: 'm' },
+						}),
+					),
+				),
+				'newer-schema',
+			)
+		})
+
 		test('valid content leaves the Y.Doc unchanged too', () => {
 			const ydoc = ydocFromStored(stateFromDoc(kitchenSink()), [])
 			const before = Y.encodeStateAsUpdate(ydoc)

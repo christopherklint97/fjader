@@ -90,6 +90,8 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 	let caretScene: SceneId | null = null
 	let focused = false
 	let jumpTarget: Slot | null = null
+	/** Counts jumps, so that a jump still waiting for its scene gives way to a later one. */
+	let jumps = 0
 	let lastAnchor: Anchor | null = null
 	let lastViewport = ''
 	let lastFormat: FormatState | null = null
@@ -384,7 +386,8 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 					el.dataset.depth = String(item.depth)
 				}
 			}
-			const move = idsToMove(order, nextIds)
+			const pinned = new Set(slots.filter((slot) => isPinned(slot)).map((slot) => slot.id))
+			const move = idsToMove(order, nextIds, pinned)
 			let next: Element | null = null
 			for (let i = items.length - 1; i >= 0; i--) {
 				const item = items[i] as Item
@@ -472,7 +475,8 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 				const pos = await (redo ? undo.redo() : undo.undo())
 				if (pos && !destroyed) await pane.jumpTo(pos, { focus: true })
 			})
-			.catch(() => {})
+			// Report and go on: one failed step must not stop later undos.
+			.catch((error: unknown) => console.error(error))
 	}
 
 	/** Scrolls the caret into the part of the viewport the keyboard does not cover. With force,
@@ -542,8 +546,9 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 	scroller.addEventListener('focusin', onFocusIn)
 	scroller.addEventListener('focusout', onFocusOut)
 
-	// Undo and redo when focus is not in a text field (after a click on the background or a
-	// toolbar button). Editors handle their own keys first and prevent the default.
+	// Undo and redo when focus is on the page or in this pane but not in a text field (after a
+	// click on the background). Editors handle their own keys first and prevent the default, so
+	// with several panes the first listener to act stops the others.
 	const onWindowKey = (event: KeyboardEvent) => {
 		if (event.defaultPrevented) return
 		const active = doc.activeElement as HTMLElement | null
@@ -595,6 +600,7 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 		async jumpTo(pos: Position, opts: GoOptions = {}) {
 			const slot = slotById.get(pos.sceneId)
 			if (!slot || destroyed) return
+			const jump = ++jumps
 			jumpTarget = slot
 			try {
 				if (!slot.scene && !slot.unreadable) {
@@ -607,6 +613,7 @@ export function createEditorPane(host: HTMLElement, deps: EditorPaneDeps): Edito
 					update()
 					if (!slot.scene && !slot.unreadable) {
 						await slot.loading
+						if (jump !== jumps) return
 						if (!slot.scene) holdTop(slot, () => mountNow(slot))
 					}
 				}

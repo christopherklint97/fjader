@@ -3,8 +3,8 @@ import { memoryProject } from '../project/test-helpers'
 import { idsToMove, manuscriptItems } from './structure'
 
 /** Applies the moves as the pane does and returns the resulting order. */
-function reorder(previous: string[], next: string[]): string[] {
-	const move = idsToMove(previous, next)
+function reorder(previous: string[], next: string[], keep?: Set<string>): string[] {
+	const move = idsToMove(previous, next, keep)
 	const list = previous.filter((id) => next.includes(id))
 	let after: string | null = null
 	for (let i = next.length - 1; i >= 0; i--) {
@@ -26,6 +26,21 @@ describe('idsToMove', () => {
 
 	test('one moved item is the only one moved', () => {
 		expect([...idsToMove(['a', 'b', 'c', 'd', 'e'], ['a', 'd', 'b', 'c', 'e'])]).toEqual(['d'])
+	})
+
+	test('kept ids stay in place when they can, so a focused scene keeps focus', () => {
+		// Swapping two items moves one of them; the kept one is not it.
+		expect([...idsToMove(['a', 'b'], ['b', 'a'], new Set(['a']))]).toEqual(['b'])
+		expect([...idsToMove(['a', 'b'], ['b', 'a'], new Set(['b']))]).toEqual(['a'])
+		// d moving to the front would otherwise move only d.
+		const move = idsToMove(['a', 'b', 'c', 'd'], ['d', 'a', 'b', 'c'], new Set(['d']))
+		expect(move.has('d')).toBe(false)
+		expect(reorder(['a', 'b', 'c', 'd'], ['d', 'a', 'b', 'c'], new Set(['d']))).toEqual([
+			'd',
+			'a',
+			'b',
+			'c',
+		])
 	})
 
 	test('new items are inserted, removed ones ignored', () => {

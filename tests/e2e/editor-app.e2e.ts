@@ -10,7 +10,8 @@ import { createProject } from './app'
 import { expectNoA11yViolations } from './axe'
 
 const SCREENS = path.resolve('tests/e2e/screens')
-const hasFixture = existsSync(path.resolve('dist-harness/fixture.fjader'))
+// In CI a missing fixture is a failure, not a skip.
+const hasFixture = !!process.env.CI || existsSync(path.resolve('dist-harness/fixture.fjader'))
 
 async function openFixtureInApp(page: Page) {
 	await page.goto('./harness/editor.html')
