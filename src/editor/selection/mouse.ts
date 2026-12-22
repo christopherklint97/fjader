@@ -1,6 +1,7 @@
 // The mouse across scenes (docs/specs/07-cross-scene-editing.md): Shift with a click, and dragging
 // from one scene into another, extend the selection across scenes; dragging near the top or bottom
-// edge scrolls. On touch the system's selection stays inside one scene, so this only acts on a mouse.
+// edge scrolls. On touch the system's selection stays inside one scene, so this only acts on a mouse;
+// a tap ends a selection across scenes, and a swipe, which scrolls, keeps it.
 import { Selection } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import { offsetAtPos } from '../../model/text'
@@ -13,6 +14,8 @@ const DRAG_EDGE = 40
 const DRAG_SPEED = 40
 /** The column's side padding plus one: a point this far inside the column is over the text. */
 const COLUMN_INSET = 17
+/** How far a finger may move, in CSS pixels, for its touch to be a tap rather than a swipe. */
+const TAP_SLOP = 10
 
 /** A scene slot as the mouse sees it: its place in the manuscript and its editor when mounted. */
 export interface MouseScene {
@@ -43,11 +46,18 @@ export function attachMouse(host: MouseHost): () => void {
 	const win = doc.defaultView ?? window
 	let pointerType = 'mouse'
 	let drag: { from: SceneId; x: number; y: number; frame: number | null } | null = null
+	/** Where a touch began: a tap ends the selection across scenes, a swipe (which scrolls) does
+	 * not. */
+	let touch: { id: number; x: number; y: number } | null = null
 
 	const onPointerDown = (event: PointerEvent) => {
 		pointerType = event.pointerType
 		if (event.button !== 0 || event.target === scroller) return
 		if (event.shiftKey && pointerType === 'mouse') return
+		if (pointerType !== 'mouse') {
+			touch = { id: event.pointerId, x: event.clientX, y: event.clientY }
+			return
+		}
 		host.clearCross()
 		const scene = host.sceneAt(event.target as Element)
 		if (pointerType === 'mouse' && scene?.view) {
@@ -56,6 +66,18 @@ export function attachMouse(host: MouseHost): () => void {
 			doc.addEventListener('pointerup', endDrag, true)
 			doc.addEventListener('pointercancel', endDrag, true)
 		}
+	}
+
+	const onPointerUp = (event: PointerEvent) => {
+		const start = touch
+		if (!start || event.pointerId !== start.id) return
+		touch = null
+		const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y)
+		if (moved <= TAP_SLOP) host.clearCross()
+	}
+	// The system took the touch over (a scroll): not a tap.
+	const onPointerCancel = (event: PointerEvent) => {
+		if (touch && event.pointerId === touch.id) touch = null
 	}
 
 	const onMouseDown = (event: MouseEvent) => {
@@ -139,10 +161,14 @@ export function attachMouse(host: MouseHost): () => void {
 	}
 
 	scroller.addEventListener('pointerdown', onPointerDown, true)
+	scroller.addEventListener('pointerup', onPointerUp, true)
+	scroller.addEventListener('pointercancel', onPointerCancel, true)
 	scroller.addEventListener('mousedown', onMouseDown, true)
 	return () => {
 		endDrag()
 		scroller.removeEventListener('pointerdown', onPointerDown, true)
+		scroller.removeEventListener('pointerup', onPointerUp, true)
+		scroller.removeEventListener('pointercancel', onPointerCancel, true)
 		scroller.removeEventListener('mousedown', onMouseDown, true)
 	}
 }

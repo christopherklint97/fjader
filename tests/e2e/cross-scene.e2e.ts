@@ -7,6 +7,16 @@ import type { Page } from '@playwright/test'
 import { expect, test } from '../persistent-context'
 import { desktop } from '../viewports'
 import { usesCommand } from './app'
+import {
+	frames,
+	head,
+	jump,
+	openFixture,
+	selection,
+	setSelection,
+	shortRun,
+	textOf,
+} from './cross-scene-helpers'
 
 test.skip(
 	!process.env.CI && !existsSync(path.resolve('dist-harness/fixture.fjader')),
@@ -15,56 +25,6 @@ test.skip(
 
 const GEN = '00000000-0000-4000-8000-0000000000a1'
 const WORD = /[\p{L}\p{N}\p{M}_'’]+/gu
-
-interface Pos {
-	sceneId: string
-	offset: number
-}
-
-async function openFixture(page: Page) {
-	await page.goto('./harness/editor.html')
-	await page.waitForFunction(() => window.editor?.ready === true)
-	await page.evaluate(async () => {
-		await window.editor.importFixture()
-		await window.editor.open()
-	})
-	await page.waitForFunction(() => performance.getEntriesByName('fjader:caret-ready').length > 0)
-}
-
-const jump = (page: Page, sceneId: string, offset: number) =>
-	page.evaluate(
-		({ sceneId, offset }) => window.editor.pane.jumpTo({ sceneId, offset }, { focus: true }),
-		{ sceneId, offset },
-	)
-
-const textOf = (page: Page, sceneId: string) =>
-	page.evaluate((id) => window.editor.text(id), sceneId)
-
-const selection = (page: Page) => page.evaluate(() => window.editor.pane.selection())
-const head = async (page: Page) => (await selection(page))?.head ?? null
-
-const setSelection = (page: Page, anchor: Pos, head: Pos) =>
-	page.evaluate((sel) => window.editor.pane.setSelection(sel), { anchor, head })
-
-const frames = (page: Page, count = 3) =>
-	page.evaluate(async (count) => {
-		for (let i = 0; i < count; i++) await window.editor.frame()
-	}, count)
-
-/** `count` consecutive scenes from `after` on, each at most `words` words long. */
-const shortRun = (page: Page, count: number, after: string, words = 250) =>
-	page.evaluate(
-		({ count, after, words }) => {
-			const store = window.editor.project.store
-			const ids = store.manuscript()
-			for (let i = Math.max(0, ids.indexOf(after)); i + count <= ids.length; i++) {
-				const run = ids.slice(i, i + count)
-				if (run.every((id) => store.stats(id).words <= words)) return run
-			}
-			throw new Error('no run of short scenes')
-		},
-		{ count, after, words },
-	)
 
 /** The clipboard's plain text for a scene's text between two offsets: blocks separated by an
  * empty line, a scene break as "#" (model/text.ts writes a scene break as an empty line). */

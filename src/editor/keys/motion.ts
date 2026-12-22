@@ -72,3 +72,36 @@ export function wordStep(doc: PMNode, pos: number, dir: 1 | -1): number | null {
 	}
 	return posAtOffset(doc, i)
 }
+
+const graphemes =
+	typeof Intl !== 'undefined' && 'Segmenter' in Intl
+		? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+		: null
+
+/** The position one character away from pos inside its text block, as the browser moves: a whole
+ * grapheme at a time (an emoji, a letter with its accents), never half of one. Null at the block's
+ * edge or outside a text block. */
+export function charStep(doc: PMNode, pos: number, dir: 1 | -1): number | null {
+	const $pos = doc.resolve(pos)
+	const block = $pos.parent
+	if (!block.inlineContent) return null
+	const at = $pos.parentOffset
+	const size = block.content.size
+	if (dir > 0 ? at >= size : at <= 0) return null
+	// One character per inline leaf, so that string offsets are the block's own.
+	const text = block.textBetween(0, size, undefined, '\ufffc')
+	const start = pos - at
+	if (graphemes) {
+		let prev = 0
+		for (const { index } of graphemes.segment(text)) {
+			if (dir > 0 && index > at) return start + index
+			if (dir < 0 && index >= at) return start + prev
+			prev = index
+		}
+		return dir > 0 ? start + size : start + prev
+	}
+	// Without Intl.Segmenter: a code point at a time.
+	const code = text.charCodeAt(dir > 0 ? at : at - 1)
+	const pair = dir > 0 ? code >= 0xd800 && code <= 0xdbff : code >= 0xdc00 && code <= 0xdfff
+	return pos + dir * (pair ? 2 : 1)
+}

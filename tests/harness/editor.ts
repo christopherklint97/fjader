@@ -13,6 +13,7 @@ import { plainText, posAtOffset } from '../../src/model/text'
 import { openProject } from '../../src/project'
 import type { Project } from '../../src/project/types'
 import { createStorageClient } from '../../src/storage/client'
+import { currentToasts } from '../../src/ui/toasts'
 import {
 	countCorrections,
 	LatencyMeter,
@@ -132,6 +133,16 @@ const editor = {
 		)
 	},
 
+	/** Takes a manual snapshot of a scene; returns its id. */
+	async snapshot(sceneId: string): Promise<string> {
+		return (await need(project, 'project').storage.createSnapshot(sceneId, 'manual')).id
+	},
+
+	/** Restores a snapshot as the snapshots panel does. */
+	async restoreSnapshot(id: string): Promise<void> {
+		await restoreSnapshot(need(project, 'project'), id)
+	},
+
 	/** The text of a scene that carries the mark, and each marked run's attributes. */
 	async marked(sceneId: string, mark: string): Promise<{ text: string; attrs: unknown[] }> {
 		const p = need(project, 'project')
@@ -230,6 +241,9 @@ const editor = {
 
 	scroller,
 	frame,
+
+	/** The messages shown to the writer (toasts), oldest first. */
+	toasts: () => currentToasts().map((toast) => toast.message),
 
 	/** The ids of the scenes with a mounted editor. */
 	mounted: () =>
