@@ -18,6 +18,9 @@ export const budgets = {
 		warm: same(500),
 		/** Of which: starting the storage worker to the tree loaded. */
 		workerToTree: same(300),
+		/** Of which: navigation to openProject resolved, the tree in memory, at four times CPU
+		 * slowdown in Chromium (docs/specs/04-project-state.md). */
+		toStores: same(500),
 	},
 	keystroke: {
 		/** Key event to the first frame after the edit is applied, 95th percentile. */

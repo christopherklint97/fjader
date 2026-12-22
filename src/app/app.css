@@ -7,10 +7,15 @@
 }
 
 .fj-topbar {
+	position: sticky;
+	top: 0;
+	z-index: 1;
 	display: flex;
+	flex-wrap: nowrap;
 	align-items: center;
-	min-height: 3.5rem;
-	padding: env(safe-area-inset-top) var(--space-4) 0;
+	gap: var(--space-1);
+	min-height: calc(3.5rem + env(safe-area-inset-top));
+	padding: env(safe-area-inset-top) var(--space-2) 0 var(--space-4);
 	border-bottom: 1px solid var(--color-border);
 	background: var(--color-surface);
 }
@@ -23,35 +28,262 @@
 	letter-spacing: 0.01em;
 }
 
-.fj-topbar__title a {
+/* A project's title takes the room that is left and is cut short with an ellipsis. */
+.fj-topbar__title--project {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	padding-inline: var(--space-1);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--font-size-2);
+}
+
+.fj-topbar__back {
 	display: inline-flex;
+	flex: none;
 	align-items: center;
+	justify-content: center;
+	gap: var(--space-1);
+	min-width: var(--target-min);
 	min-height: var(--target-min);
-	color: inherit;
+	margin-left: calc(-1 * var(--space-2));
+	padding: 0 var(--space-2);
+	border-radius: var(--radius-1);
+	color: var(--color-accent);
+	font-weight: 600;
 	text-decoration: none;
 }
 
-.fj-library,
-.fj-project {
+.fj-topbar__back > [aria-hidden] {
+	font-size: 1.75rem;
+	line-height: 1;
+}
+
+.fj-topbar > .fj-button {
+	flex: none;
+}
+
+/* The save state: quiet, and never wider than it needs to be. */
+.fj-save {
+	flex: none;
+	padding-inline: var(--space-2);
+	color: var(--color-text-muted);
+	font-size: var(--font-size-1);
+	white-space: nowrap;
+}
+
+.fj-save--retrying,
+.fj-save--failed {
+	color: var(--color-danger);
+	font-weight: 600;
+}
+
+.fj-library {
 	width: 100%;
 	max-width: 48rem;
 	margin: 0 auto;
-	padding: var(--space-6) var(--space-4);
+	padding: var(--space-5) var(--space-4) var(--space-7);
+}
+
+.fj-library__head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	margin-bottom: var(--space-4);
 }
 
 .fj-library__heading {
-	margin: 0 0 var(--space-4);
+	margin: 0;
 	font-size: var(--font-size-4);
 	font-weight: 600;
 }
 
-.fj-library__empty {
-	margin: 0;
-	padding: var(--space-6) var(--space-4);
-	border: 1px dashed var(--color-border);
-	border-radius: var(--radius-2);
+.fj-library__problem > p {
+	margin: 0 0 var(--space-4);
+	padding: var(--space-3) var(--space-4);
+	border: 1px solid var(--color-danger);
+	border-radius: var(--radius-1);
+	color: var(--color-danger);
+	font-weight: 600;
+}
+
+.fj-library__loading {
 	color: var(--color-text-muted);
+}
+
+.fj-library__empty {
+	padding: var(--space-6) var(--space-4);
+	border: 1px dashed var(--color-border-strong);
+	border-radius: var(--radius-2);
 	text-align: center;
+}
+
+.fj-library__empty > p {
+	margin: 0;
+	font-weight: 600;
+}
+
+.fj-library__empty > .fj-library__hint {
+	margin-top: var(--space-2);
+	color: var(--color-text-muted);
+	font-weight: 400;
+}
+
+.fj-library__more {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-3);
+	margin-top: var(--space-5);
+}
+
+.fj-projects {
+	margin: 0;
+	padding: 0;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-2);
+	background: var(--color-surface);
+	list-style: none;
+}
+
+.fj-projects__item {
+	display: flex;
+	align-items: center;
+	gap: var(--space-1);
+	padding-right: var(--space-1);
+}
+
+.fj-projects__item + .fj-projects__item {
+	border-top: 1px solid var(--color-border);
+}
+
+.fj-projects__open {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--space-1);
+	min-width: 0;
+	min-height: calc(var(--target-min) + var(--space-4));
+	padding: var(--space-3) var(--space-4);
+	border: 0;
+	border-radius: var(--radius-2);
+	background: transparent;
+	color: var(--color-text);
+	text-align: start;
+	cursor: pointer;
+}
+
+.fj-projects__open:hover {
+	background: var(--color-hover);
+}
+
+.fj-projects__title {
+	max-width: 100%;
+	overflow: hidden;
+	font-family: var(--font-text);
+	font-size: var(--font-size-3);
+	font-weight: 600;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.fj-projects__meta {
+	color: var(--color-text-muted);
+	font-size: var(--font-size-1);
+}
+
+/* The project screen: sidebar, main and side panel in a row; under 720 px the two panels are
+   sheets and the main region takes the width. */
+.fj-project {
+	display: flex;
+	flex: 1 1 auto;
+	min-height: 0;
+}
+
+.fj-project__sidebar {
+	flex: none;
+	width: 16rem;
+	border-right: 1px solid var(--color-border);
+	background: var(--color-surface);
+}
+
+.fj-project__main {
+	flex: 1 1 auto;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.fj-project__panel {
+	flex: none;
+	width: 20rem;
+	border-left: 1px solid var(--color-border);
+	background: var(--color-surface);
+}
+
+.fj-project--status {
+	display: block;
+	width: 100%;
+	max-width: 40rem;
+	margin: 0 auto;
+	padding: var(--space-6) var(--space-4);
+}
+
+.fj-project__status {
+	margin: 0;
+	color: var(--color-text-muted);
+}
+
+/* A storage problem (StorageErrorScreen) or the second-tab notice. */
+.fj-problem {
+	padding: var(--space-5);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-2);
+	background: var(--color-surface);
+}
+
+.fj-problem__title {
+	margin: 0 0 var(--space-2);
+	font-size: var(--font-size-3);
+}
+
+.fj-problem__body {
+	margin: 0;
+}
+
+.fj-problem .fj-actions {
+	margin-top: var(--space-4);
+}
+
+/* "Your latest changes are not being saved": under the top bar, and it cannot be dismissed. */
+.fj-notsaving {
+	padding: var(--space-3) var(--space-4);
+	border-bottom: 2px solid var(--color-danger);
+	background: var(--color-surface-raised);
+}
+
+.fj-notsaving__title {
+	margin: 0;
+	color: var(--color-danger);
+	font-weight: 700;
+}
+
+.fj-notsaving__body {
+	margin: var(--space-1) 0 var(--space-3);
+}
+
+/* In the library: a project left open because its changes could not be saved. */
+.fj-kept .fj-notsaving {
+	margin-bottom: var(--space-4);
+	border: 1px solid var(--color-danger);
+	border-radius: var(--radius-1);
+}
+
+.fj-kept .fj-actions {
+	flex-wrap: wrap;
 }
 
 .fj-error {
@@ -86,6 +318,17 @@
 
 @media (max-width: 29.99rem) {
 	.fj-update__text {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+}
+
+@media (max-width: 719.98px) {
+	.fj-topbar__back-text {
 		position: absolute;
 		width: 1px;
 		height: 1px;

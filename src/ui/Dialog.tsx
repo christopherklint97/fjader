@@ -1,6 +1,6 @@
 // A modal dialog on the native <dialog> element, so that focus trapping, the backdrop and
 // Escape are the browser's (architecture.md section 14). Focus moves into the dialog when it
-// opens and returns to where it was when it closes.
+// opens (to the element marked data-autofocus, if any) and returns to where it was when it closes.
 import { type ReactNode, useEffect, useId, useRef } from 'react'
 import { t } from '../i18n'
 
@@ -25,6 +25,9 @@ export function Dialog({ open, onClose, title, children, className }: DialogProp
 			returnFocusTo.current =
 				document.activeElement instanceof HTMLElement ? document.activeElement : null
 			dialog.showModal()
+			// React does not render the autofocus attribute; an element marked data-autofocus
+			// takes the focus the dialog would give its first focusable element.
+			dialog.querySelector<HTMLElement>('[data-autofocus]')?.focus()
 		} else if (!open && dialog.open) {
 			dialog.close()
 		}

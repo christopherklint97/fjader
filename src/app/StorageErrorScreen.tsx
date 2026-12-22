@@ -1,0 +1,72 @@
+// One screen per StorageError code, with a plain explanation and the actions that make sense
+// (architecture.md section 12). The library shows it under its own heading; the project screen
+// shows it in place of the project.
+import type { ReactNode } from 'react'
+import { type MessageKey, t } from '../i18n'
+import { reloadApp } from '../platform/lifecycle'
+import type { StorageErrorCode } from '../storage/protocol'
+import { routeHref } from './route'
+
+const TEXT: Partial<Record<StorageErrorCode, [MessageKey, MessageKey]>> = {
+	unavailable: ['storage.unavailable.title', 'storage.unavailable.body'],
+	quota: ['storage.quota.title', 'storage.quota.body'],
+	corrupt: ['storage.corrupt.title', 'storage.corrupt.body'],
+	'migration-failed': ['storage.migration.title', 'storage.migration.body'],
+	'newer-schema': ['storage.newer.title', 'storage.newer.body'],
+	'not-found': ['storage.notFound.title', 'storage.notFound.body'],
+}
+
+export interface StorageErrorScreenProps {
+	code: StorageErrorCode | undefined
+	message: string
+	/** The heading level: 2 on a screen of its own, 3 under the library's heading. */
+	level?: 2 | 3
+	/** Shows "Back to library" (on the project screen). */
+	back?: boolean
+	/** Shows "Try again" for failures that may pass. */
+	onRetry?: () => void
+}
+
+export function StorageErrorScreen({
+	code,
+	message,
+	level = 2,
+	back = false,
+	onRetry,
+}: StorageErrorScreenProps) {
+	const [title, body] = (code && TEXT[code]) ?? (['storage.io.title', 'storage.io.body'] as const)
+	const Heading = level === 2 ? 'h2' : 'h3'
+	const actions: ReactNode[] = []
+	if (code === 'newer-schema') {
+		actions.push(
+			<button key="reload" type="button" className="fj-button" onClick={() => void reloadApp()}>
+				{t('app.error.reload')}
+			</button>,
+		)
+	}
+	if (onRetry && (code === undefined || code === 'io' || code === 'quota')) {
+		actions.push(
+			<button key="retry" type="button" className="fj-button" onClick={onRetry}>
+				{t('common.tryAgain')}
+			</button>,
+		)
+	}
+	if (back) {
+		actions.push(
+			<a
+				key="back"
+				className="fj-button fj-button--primary"
+				href={routeHref({ screen: 'library' })}
+			>
+				{t('common.backToLibrary')}
+			</a>,
+		)
+	}
+	return (
+		<section className="fj-problem" role="alert" data-code={code ?? 'io'}>
+			<Heading className="fj-problem__title">{t(title)}</Heading>
+			<p className="fj-problem__body">{t(body, { message })}</p>
+			{actions.length > 0 ? <div className="fj-actions">{actions}</div> : null}
+		</section>
+	)
+}
