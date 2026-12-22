@@ -262,6 +262,26 @@ describe('statistics', () => {
 		expect(project.store.totalWords()).toBe(3)
 	})
 
+	test('a change within the interval is counted when the scene is stored and unloaded before it ends', async () => {
+		const { project, first } = await memoryProject()
+		const words = (prefix: string, n: number) =>
+			Array.from({ length: n }, (_, i) => `${prefix}${i}`).join(' ')
+		await setText(project, first, words('a', 50))
+		await tick(STATS_INTERVAL_MS + 20)
+		const second = await project.store.createScene(null, first, {
+			doc: paragraphs(words('b', 40)),
+		})
+		expect(project.store.totalWords()).toBe(90)
+		// An edit starts the interval; the merge within it changes the scene again, is stored (its
+		// figures arrive while the scene is still loaded), and the scene is unloaded.
+		await typeAtEnd(project, first, ' c')
+		await project.store.mergeWithPrevious(second.id)
+		expect(project.scenes.liveStats(first)).toBeUndefined()
+		await tick(STATS_INTERVAL_MS + 20)
+		expect(project.store.stats(first).words).toBe(91)
+		expect(project.store.totalWords()).toBe(91)
+	})
+
 	test('scene-stats events update the cached figures of scenes not in memory', async () => {
 		const { client, project } = await memoryProject()
 		const scene = await project.store.createScene(null, null, { doc: paragraphs('a b c') })
