@@ -165,6 +165,8 @@ Rules, enforced by a ProseMirror plugin in `model/provenance.ts` that every scen
 4. Copy and paste inside the app keeps the mark. Text pasted from outside the app is `typed`; the app cannot verify it, which PLAN section 4 already records.
 5. Imported text is `typed`.
 
+Undo and redo restore a scene's document exactly as it was, marks included: undoing the edit that turned an `ai` span into `ai-edited` makes the span `ai` again, and redo makes it `ai-edited` again. The plugin does not act on these changes, because they restore a state the rules already produced rather than make a new edit (package 05).
+
 Nothing in Phase 1 creates an `ai` span. The rules are implemented and tested now because the editing code written in Phase 1 (cross-scene delete, paste, snapshot restore) must preserve marks, and the tests are the only way to hold it to that. The generation record table (model, provider, date, prompt, cost) is added in the AI phase by an additive migration; no existing row or document changes.
 
 ### 4.4 Plain text and positions

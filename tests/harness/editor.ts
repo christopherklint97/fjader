@@ -1,0 +1,221 @@
+// The editor harness page's script: an editor pane over an open project, with the stores and test
+// helpers on `window`, for tests/e2e/editor.e2e.ts and tests/perf/editor.perf.ts. The page adds
+// nothing to the pane; the app's own screen is tested in tests/e2e/editor-app.e2e.ts.
+import '../../src/ui/tokens.css'
+import '../../src/editor/editor.css'
+import { Transform } from 'prosemirror-transform'
+import { createEditorPane, type EditorEvent, type EditorPane } from '../../src/editor'
+import { docFromYdoc } from '../../src/model/convert'
+import { plainText } from '../../src/model/text'
+import { openProject } from '../../src/project'
+import type { Project } from '../../src/project/types'
+import { createStorageClient } from '../../src/storage/client'
+
+const host = document.getElementById('host') as HTMLElement
+
+let project: Project | null = null
+let pane: EditorPane | null = null
+const events: EditorEvent[] = []
+
+const need = <T>(value: T | null, what: string): T => {
+	if (value === null) throw new Error(`no ${what}: call editor.open() first`)
+	return value
+}
+
+const scroller = () => host.querySelector('.fj-editor') as HTMLElement
+const slots = () => [...host.querySelectorAll<HTMLElement>('.slot')]
+const isMounted = (slot: Element) =>
+	slot.firstElementChild?.classList.contains('ProseMirror') === true
+
+/** The block elements in document order: folder headings and the editors' top-level blocks. */
+const blocks = () =>
+	[...host.querySelectorAll<HTMLElement>('.folder-title, .slot')].flatMap((el) =>
+		el.classList.contains('slot') && isMounted(el)
+			? [...(el.firstElementChild as HTMLElement).children].map((c) => c as HTMLElement)
+			: [el],
+	)
+
+const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+
+const editor = {
+	ready: true,
+	events,
+	get pane() {
+		return need(pane, 'pane')
+	},
+	get project() {
+		return need(project, 'project')
+	},
+
+	/** Imports the fixture (dist-harness/fixture.fjader) as project `projectId`. */
+	async importFixture(projectId = 'fixture') {
+		const response = await fetch('./fixture.fjader')
+		if (!response.ok) throw new Error(`no fixture: ${response.status}`)
+		const client = createStorageClient()
+		await client.open({ projectId, importFrom: new Uint8Array(await response.arrayBuffer()) })
+		await client.close()
+	},
+
+	/** Opens the project and creates the pane, as the project screen does. */
+	async open(projectId = 'fixture') {
+		project = await openProject(projectId)
+		pane = createEditorPane(host, {
+			paneId: 'main',
+			profile: project.profile,
+			project: project.store,
+			scenes: project.scenes,
+			undo: project.undo,
+			navigator: project.navigator,
+		})
+		pane.subscribe((e) => events.push(e))
+	},
+
+	/** Destroys the pane and closes the project, saving everything. */
+	async close() {
+		pane?.destroy()
+		pane = null
+		await project?.close()
+		project = null
+	},
+
+	/** A scene's text as the SceneStore holds it. */
+	async text(sceneId: string): Promise<string> {
+		const p = need(project, 'project')
+		const doc = await p.scenes.acquire(sceneId)
+		try {
+			return plainText(docFromYdoc(doc.ydoc, p.profile))
+		} finally {
+			p.scenes.release(sceneId)
+		}
+	},
+
+	/** Inserts text at the start of a scene through SceneStore.apply, as find and replace will. */
+	insertAtStart(sceneId: string, text: string, origin: 'edit' | 'structure' = 'edit') {
+		return need(project, 'project').scenes.apply(sceneId, origin, (doc) =>
+			new Transform(doc).insert(1, doc.type.schema.text(text)),
+		)
+	},
+
+	scroller,
+	frame,
+
+	/** The ids of the scenes with a mounted editor. */
+	mounted: () =>
+		slots()
+			.filter(isMounted)
+			.map((s) => s.dataset.sceneId as string),
+
+	/** The ids of the scenes whose slots are within two viewport heights of the viewport. */
+	inWindow(): string[] {
+		const box = scroller().getBoundingClientRect()
+		const margin = 2 * box.height + 2
+		return slots()
+			.filter((s) => {
+				const r = s.getBoundingClientRect()
+				return r.bottom > box.top - margin && r.top < box.bottom + margin
+			})
+			.map((s) => s.dataset.sceneId as string)
+	},
+
+	/** The ids of the scenes whose slots intersect the viewport. */
+	visible(): string[] {
+		const box = scroller().getBoundingClientRect()
+		return slots()
+			.filter((s) => {
+				const r = s.getBoundingClientRect()
+				return r.bottom > box.top && r.top < box.bottom
+			})
+			.map((s) => s.dataset.sceneId as string)
+	},
+
+	/** Scrolls from top to bottom, `step` px per frame, and records per frame the mounted scenes
+	 * that are neither in the window nor pinned, the number of elements in the document, and the
+	 * longest time a slot intersecting the viewport stayed unmounted. */
+	async scrollThrough(step: number) {
+		const s = scroller()
+		s.scrollTop = 0
+		await frame()
+		let excess = 0
+		let maxElements = 0
+		let frames = 0
+		const blankSince = new Map<string, number>()
+		let longestBlank = 0
+		while (true) {
+			const pinned = new Set(
+				need(pane, 'pane').selection() ? [need(pane, 'pane').selection()?.head.sceneId] : [],
+			)
+			const allowed = new Set(editor.inWindow())
+			for (const id of editor.mounted()) if (!allowed.has(id) && !pinned.has(id)) excess++
+			maxElements = Math.max(maxElements, document.getElementsByTagName('*').length)
+			const now = performance.now()
+			const mounted = new Set(editor.mounted())
+			const visible = editor.visible()
+			for (const id of visible) {
+				if (mounted.has(id)) blankSince.delete(id)
+				else if (!blankSince.has(id)) blankSince.set(id, now)
+			}
+			for (const [id, since] of blankSince) {
+				if (!visible.includes(id)) blankSince.delete(id)
+				else longestBlank = Math.max(longestBlank, now - since)
+			}
+			frames++
+			if (s.scrollTop + s.clientHeight >= s.scrollHeight - 1) break
+			s.scrollTop += step
+			await frame()
+		}
+		return { excess, maxElements, frames, longestBlank }
+	},
+
+	/** Marks the first block in the viewport and returns its text. */
+	markFirstBlock(): string {
+		const top = scroller().getBoundingClientRect().top
+		for (const el of host.querySelectorAll('[data-first]')) el.removeAttribute('data-first')
+		const first = blocks().find((b) => b.getBoundingClientRect().bottom > top + 0.5)
+		if (!first) return ''
+		first.dataset.first = 'true'
+		return first.textContent ?? ''
+	},
+
+	/** Whether the marked block is still the first in the viewport. */
+	firstBlockIsMarked(): boolean {
+		const top = scroller().getBoundingClientRect().top
+		const first = blocks().find((b) => b.getBoundingClientRect().bottom > top + 0.5)
+		return first?.dataset.first === 'true'
+	},
+
+	/** The marked block's distance from the viewport's top, in px. */
+	markedTop(): number | null {
+		const marked = host.querySelector('[data-first]')
+		if (!marked) return null
+		return marked.getBoundingClientRect().top - scroller().getBoundingClientRect().top
+	},
+
+	/** The scene holding the DOM selection and whether the caret is inside the viewport. */
+	caret(): { sceneId: string | null; inView: boolean; focused: boolean } {
+		const selection = getSelection()
+		const node = selection?.focusNode ?? null
+		const element = node instanceof Element ? node : (node?.parentElement ?? null)
+		const slot = element?.closest<HTMLElement>('.slot') ?? null
+		let inView = false
+		if (selection && selection.rangeCount > 0) {
+			const range = selection.getRangeAt(0).cloneRange()
+			range.collapse(false)
+			const rects = range.getClientRects()
+			const rect = rects[rects.length - 1] ?? element?.getBoundingClientRect()
+			const box = scroller().getBoundingClientRect()
+			inView = !!rect && rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1
+		}
+		const focused = document.activeElement?.classList.contains('ProseMirror') === true
+		return { sceneId: slot?.dataset.sceneId ?? null, inView, focused }
+	},
+
+	slotOf: (sceneId: string) => host.querySelector<HTMLElement>(`.slot[data-scene-id="${sceneId}"]`),
+}
+
+declare global {
+	interface Window {
+		editor: typeof editor
+	}
+}
+
+window.editor = editor

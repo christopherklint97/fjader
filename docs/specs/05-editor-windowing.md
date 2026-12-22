@@ -57,7 +57,7 @@ export function useActivePane(): EditorPane | null
 
 - The scroll container has `role="feed"`.
 - Each slot is `<div class="slot" role="article" data-scene-id="…" tabindex="-1">` with an `aria-label` built from the folder path, the scene title and "Scene n of m".
-- Each folder heading is `<h2 class="folder-title" data-node-id="…">`.
+- Each folder heading is `<h2 class="folder-title" data-node-id="…" aria-hidden="true">`. A feed may contain only articles, so the headings are hidden from assistive technology; each article's label carries its folder path.
 - A mounted editor is the slot's only child, with `spellcheck="true"` and the project's `lang`.
 
 **Modules** in `src/editor/`:
@@ -65,7 +65,7 @@ export function useActivePane(): EditorPane | null
 | Directory | Content |
 |---|---|
 | `windowing/window.ts` | which scenes are mounted, prefetch, pinning (section 8.1) |
-| `windowing/anchor.ts` | `keepAnchor` (section 8.2) and nothing else |
+| `windowing/anchor.ts` | `keepAnchor` (section 8.2), the anchor held across a width change, and `?anchor=native`; no other scroll correction lives elsewhere |
 | `windowing/heights.ts` | estimates and remembered heights; reset on width change |
 | `scene/` | creating and destroying one scene's `EditorView`: `initProseMirrorDoc`, the binding plugin, `provenancePlugin`, the profile's keymap, the decoration plugin |
 | `pane.ts` | `createEditorPane` |

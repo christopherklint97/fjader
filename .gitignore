@@ -8,6 +8,7 @@ dist-b/
 test-results/
 playwright-report/
 tests/perf/results/
+tests/e2e/screens/
 *.tsbuildinfo
 .bun-cache/
 dist-harness/
