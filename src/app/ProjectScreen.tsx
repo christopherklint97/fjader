@@ -14,6 +14,8 @@ import { SnapshotShortcut, SnapshotsMenuItem } from '../features/snapshots/Snaps
 import { SnapshotsPanel } from '../features/snapshots/SnapshotsPanel'
 import { TargetsIndicator } from '../features/targets/TargetsIndicator'
 import { Toolbar } from '../features/toolbar/Toolbar'
+import { SidebarToggle } from '../features/tree/SidebarToggle'
+import { setSheetOpen, useSidebarOpen } from '../features/tree/sidebar'
 import { TreePanel } from '../features/tree/TreePanel'
 import { t } from '../i18n'
 import { useNarrow } from '../platform/env'
@@ -153,7 +155,7 @@ function OpenProject() {
 	)
 	const narrow = useNarrow()
 	const panel = usePanel()
-	const [treeOpen, setTreeOpen] = useState(false)
+	const treeOpen = useSidebarOpen(narrow)
 	const saving = useRef(false)
 
 	useEffect(() => () => openPanel(null), [])
@@ -178,15 +180,7 @@ function OpenProject() {
 		<>
 			<TopBar>
 				<BackToLibrary />
-				{narrow ? (
-					<button
-						type="button"
-						className="fj-button fj-button--quiet"
-						onClick={() => setTreeOpen(true)}
-					>
-						{t('project.scenes')}
-					</button>
-				) : null}
+				<SidebarToggle />
 				<NavigationControls />
 				<h1 className="fj-topbar__title fj-topbar__title--project">{title}</h1>
 				<TargetsIndicator />
@@ -214,14 +208,19 @@ function OpenProject() {
 			<BackupReminder />
 			<div className="fj-project">
 				{narrow ? (
-					<Sheet open={treeOpen} onClose={() => setTreeOpen(false)} title={t('project.scenes')}>
-						<TreePanel />
+					<Sheet
+						open={treeOpen}
+						onClose={() => setSheetOpen(false)}
+						title={t('project.scenes')}
+						className="fj-sheet--tree"
+					>
+						{treeOpen ? <TreePanel /> : null}
 					</Sheet>
-				) : (
+				) : treeOpen ? (
 					<aside className="fj-project__sidebar" aria-label={t('project.scenes')}>
 						<TreePanel />
 					</aside>
-				)}
+				) : null}
 				<main className="fj-project__main">
 					<Toolbar />
 					<EditorPanes />
