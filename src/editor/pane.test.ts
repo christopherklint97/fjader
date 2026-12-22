@@ -3,7 +3,7 @@
 // happy-dom: an input method's text is dispatched as ProseMirror would after reading the page,
 // and a key the pane lets through is applied by the test as the browser would.
 
-import { afterAll, beforeEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, test } from 'bun:test'
 import { TextSelection } from 'prosemirror-state'
 import { EditorView } from 'prosemirror-view'
 import { t } from '../i18n'
@@ -11,8 +11,6 @@ import { memoryProject, paragraphs, setText, textOf, tick } from '../project/tes
 import { currentToasts, dismissToast } from '../ui/toasts'
 import { createEditorPane } from './pane'
 import { removeTestDom, testDocument, testWindow } from './test-dom'
-
-afterAll(removeTestDom)
 
 // The views, as they are created: the pane does not expose them.
 const views = new Map<Element, EditorView>()
@@ -35,9 +33,18 @@ Object.defineProperty(element, 'offsetTop', {
 	},
 })
 
-beforeEach(() => {
+const panes: { destroy(): void }[] = []
+const clearToasts = () => {
 	for (const toast of currentToasts()) dismissToast(toast.id)
+}
+
+beforeEach(clearToasts)
+// No pane, and none of its messages, outlives its test.
+afterEach(() => {
+	for (const pane of panes.splice(0)) pane.destroy()
+	clearToasts()
 })
+afterAll(removeTestDom)
 
 const SELECT_ALL = { ctrlKey: true, key: 'a', code: 'KeyA' }
 
@@ -86,6 +93,7 @@ async function setupWith(options: { unloadable?: boolean }, ...initial: string[]
 		navigator,
 		storage: project.storage,
 	})
+	panes.push(pane)
 	await tick(400)
 	const dom = (i: number) => {
 		const el = host.querySelector(`[data-scene-id="${ids[i]}"] .ProseMirror`)
