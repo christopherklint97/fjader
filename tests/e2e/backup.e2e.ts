@@ -189,6 +189,13 @@ test.describe('backup round trip', () => {
 		const result = await page.evaluate(async () => {
 			const h = window.harness
 			const s = await h.session(h.newProjectId(), { create: 'Typed', seed: 7 })
+			// The scene as created: the text after n changes is a Typist's from there.
+			const [initial] = await s.client.openDocs([s.sceneId])
+			const textAfter = (n: number) => {
+				const typist = new h.Typist(s.sceneId, initial ?? null, 7)
+				for (let i = 0; i < n; i++) typist.next()
+				return typist.text()
+			}
 			await s.durable(s.type(100))
 			// Typed and sent, not yet durable: well within 250 ms of the export.
 			const before = s.type(5)
@@ -208,19 +215,12 @@ test.describe('backup round trip', () => {
 			// The file holds the changes up to some point at or after the export was chosen.
 			let found = -1
 			for (let n = before; n <= typed; n++) {
-				if (h.expectedText(s.sceneId, 7, n) === text) {
+				if (textAfter(n) === text) {
 					found = n
 					break
 				}
 			}
-			return {
-				before,
-				typed,
-				found,
-				lastSeq,
-				length: text?.length ?? -1,
-				expectedLength: h.expectedText(s.sceneId, 7, lastSeq).length,
-			}
+			return { before, typed, found, lastSeq }
 		})
 		expect(result.typed).toBeGreaterThan(result.before)
 		expect(result, JSON.stringify(result)).toMatchObject({ found: result.lastSeq })
@@ -334,13 +334,13 @@ test.describe('the app', () => {
 		await dialog.getByRole('button', { name: 'Close' }).click()
 
 		// 12: within 5 percent of the file, once the project is closed.
-		await page.goto('./')
+		await page.getByRole('link', { name: 'Library', exact: true }).click()
 		await expectLibrary(page)
 		const real = await storedSize(page, FIXTURE.projectId)
 		expect(Math.abs(open.bytes - real) / real).toBeLessThanOrEqual(0.05)
 
 		// The same from the library, with no project open; the check opens the project itself.
-		await page.goto('./')
+		await page.goto('./#/')
 		await expectLibrary(page)
 		await page.getByRole('button', { name: 'Storage settings' }).click()
 		const fromLibrary = page.getByRole('dialog', { name: 'Storage settings' })
