@@ -30,6 +30,7 @@ export function createNavigator(deps: NavigatorDeps): ProjectNavigator {
 	let timer: ReturnType<typeof setTimeout> | null = null
 	const goListeners = new Set<(pos: Position, opts?: GoOptions) => void>()
 	const listeners = new Set<() => void>()
+	const syncListeners = new Set<() => void>()
 	const delay = deps.saveDelayMs ?? SAVE_DELAY_MS
 
 	const notify = () => {
@@ -120,12 +121,24 @@ export function createNavigator(deps: NavigatorDeps): ProjectNavigator {
 			}
 		},
 
+		sync() {
+			for (const listener of [...syncListeners]) listener()
+		},
+
+		onSync(listener) {
+			syncListeners.add(listener)
+			return () => {
+				syncListeners.delete(listener)
+			}
+		},
+
 		flush,
 
 		destroy() {
 			if (timer) clearTimeout(timer)
 			timer = null
 			goListeners.clear()
+			syncListeners.clear()
 			listeners.clear()
 		},
 	}

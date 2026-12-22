@@ -2,7 +2,7 @@
 export { ProjectContext, useProject } from './context'
 export { type OpenProjectOptions, openProject } from './open'
 export { createProject } from './project'
-export { errorCode, ProjectError } from './store'
+export { errorCode, ProjectError, SceneChangedError } from './store'
 export type {
 	EditOrigin,
 	MountedScene,

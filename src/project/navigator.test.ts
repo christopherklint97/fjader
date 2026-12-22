@@ -43,6 +43,17 @@ describe('Navigator', () => {
 		nav.destroy()
 	})
 
+	test('subscribers hear of report() only when the position moves to another scene', () => {
+		const nav = createNavigator({ initial: { sceneId: 'a', offset: 0 }, save: async () => {} })
+		let calls = 0
+		nav.subscribe(() => calls++)
+		nav.report('pane', { sceneId: 'a', offset: 5 })
+		expect(calls).toBe(0)
+		nav.report('pane', { sceneId: 'b', offset: 0 })
+		expect(calls).toBe(1)
+		nav.destroy()
+	})
+
 	test('the history keeps 50 entries', () => {
 		const nav = createNavigator({ initial: null, save: async () => {} })
 		for (let i = 0; i <= HISTORY_LIMIT + 10; i++) nav.goTo(at(i))
@@ -88,6 +99,22 @@ describe('Navigator', () => {
 		expect(saved).toEqual([at(2), at(3)])
 		await nav.flush()
 		expect(saved).toHaveLength(2)
+		nav.destroy()
+	})
+
+	test('sync() calls the panes that registered, until they unregister', () => {
+		const nav = createNavigator({ initial: at(0), save: async () => {} })
+		let calls = 0
+		const off = nav.onSync(() => {
+			calls++
+			nav.report('pane', at(5))
+		})
+		nav.sync()
+		expect(calls).toBe(1)
+		expect(nav.current()).toEqual(at(5))
+		off()
+		nav.sync()
+		expect(calls).toBe(1)
 		nav.destroy()
 	})
 })

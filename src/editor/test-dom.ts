@@ -6,7 +6,7 @@ import { Window } from 'happy-dom'
 const window = new Window({ url: 'http://localhost/' })
 const globals = globalThis as Record<string, unknown>
 const previous = new Map<string, PropertyDescriptor | undefined>()
-for (const key of [
+const KEYS = [
 	'window',
 	'document',
 	'Node',
@@ -25,14 +25,26 @@ for (const key of [
 	'ClipboardEvent',
 	'DataTransfer',
 	'getSelection',
-]) {
-	if (!(key in globals) || key === 'window' || key === 'document') {
-		previous.set(key, Object.getOwnPropertyDescriptor(globals, key))
-		const value = (window as unknown as Record<string, unknown>)[key]
-		const isClass = typeof value === 'function' && /^[A-Z]/.test(key)
-		globals[key] = typeof value === 'function' && !isClass ? value.bind(window) : value
+	'MouseEvent',
+	'CSS',
+	'HTMLInputElement',
+	'HTMLButtonElement',
+	'localStorage',
+]
+
+/** Installs the window's globals; called when this module loads, and again by a test file whose
+ * DOM was removed by an earlier file (the module is shared by every test file of a run). */
+export function installTestDom(): void {
+	for (const key of KEYS) {
+		if (!(key in globals) || key === 'window' || key === 'document') {
+			if (!previous.has(key)) previous.set(key, Object.getOwnPropertyDescriptor(globals, key))
+			const value = (window as unknown as Record<string, unknown>)[key]
+			const isClass = typeof value === 'function' && /^[A-Z]/.test(key)
+			globals[key] = typeof value === 'function' && !isClass ? value.bind(window) : value
+		}
 	}
 }
+installTestDom()
 
 /** Puts back the globals as they were before this module installed the DOM. */
 export function removeTestDom(): void {

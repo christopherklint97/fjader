@@ -33,6 +33,14 @@ export class ProjectError extends Error implements StorageError {
 	}
 }
 
+/** Rejects `mergeWithPrevious` when the scene changed during the merge: its text was copied and
+ * the scene kept (so the text is in both scenes). Other `io` rejections mean nothing was copied. */
+export class SceneChangedError extends ProjectError {
+	constructor() {
+		super('io', 'the scene changed during the merge; its text was copied and the scene kept')
+	}
+}
+
 /** The code of a StorageError-like rejection, or undefined. */
 export function errorCode(error: unknown): StorageErrorCode | undefined {
 	if (typeof error === 'object' && error !== null && 'code' in error) {
@@ -504,10 +512,7 @@ export function createProjectStore(deps: ProjectStoreDeps): ProjectStore & { des
 				})
 				if (!unchanged) {
 					undo.clear([previous, sceneId])
-					throw new ProjectError(
-						'io',
-						'the scene changed during the merge; its text was copied and the scene kept',
-					)
+					throw new SceneChangedError()
 				}
 			} finally {
 				scenes.release(sceneId)

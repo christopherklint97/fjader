@@ -32,6 +32,15 @@ export const budgets = {
 	},
 	/** Jump to any scene, from choosing it to text painted and editable. */
 	jumpToScene: { phone: 200, desktop: 100 },
+	tree: {
+		/** Open the tree on the fixture (about 750 nodes), from the click to the rows painted, in
+		 * Chromium at four times CPU slowdown (docs/specs/06-tree-structure.md). */
+		open: same(100),
+		/** From choosing a row to the Navigator.goTo call. */
+		goTo: same(16),
+		/** From a move to the tree showing it. */
+		move: same(100),
+	},
 	/** Load one scene's document from storage, including one with 200 logged changes. */
 	loadScene: same(50),
 	/** Project-wide search for a word or phrase, first results shown. */
