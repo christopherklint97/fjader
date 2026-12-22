@@ -96,7 +96,7 @@ Browser tests run in Chromium and WebKit on the fixture unless noted.
 8. `SceneStore.apply` on a mounted scene updates the visible text.
 9. Undo after typing in two scenes reverts the newer change and scrolls it into view.
 10. Deleting a scene, creating one, and moving one in the tree (through `ProjectStore`) updates the slots, and a mounted scene that did not move keeps its DOM node.
-11. With `?anchor=native`, criteria 1 to 5 still pass.
+11. With `?anchor=native`, criteria 1 to 5 still pass. Criteria 2 to 5 are checked in Chromium only: Playwright's WebKit does not anchor scrolling itself, so with the browser left to do it, text moves when scenes mount above the viewport. Whether Safari on the phone anchors is part of the phone check (`architecture.md` section 17).
 12. Pasting HTML containing a table, an image, a link and a `<span data-prov="ai">` outside a `data-fjader` element yields paragraphs of unmarked text.
 13. No axe violations on the project screen with a project open.
 

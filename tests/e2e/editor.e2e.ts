@@ -79,6 +79,12 @@ for (const mode of ['script', 'native'] as const) {
 		page,
 		browserName,
 	}) => {
+		// Playwright's WebKit has no scroll anchoring of its own (a reflow above the viewport leaves
+		// scrollTop as it was), so with ?anchor=native nothing holds the text still there.
+		test.skip(
+			mode === 'native' && browserName === 'webkit',
+			'WebKit has no native scroll anchoring',
+		)
 		test.setTimeout(240_000)
 		await openFixture(page, query)
 
