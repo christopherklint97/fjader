@@ -7,6 +7,7 @@ import {
 	memo,
 	type RefObject,
 	useCallback,
+	useDeferredValue,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
@@ -138,8 +139,14 @@ export function TreePanel() {
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: version stands for the tree.
 	const rows = useMemo(() => flatten(store, collapsed), [store, collapsed, version])
-	// biome-ignore lint/correctness/useExhaustiveDependencies: version stands for the tree.
-	const counts = useMemo(() => wordCounts(store, (id) => store.stats(id).words), [store, version])
+	// Counts change with every scene a load or an export touches: they are drawn at a lower
+	// priority, in slices, so that they never hold up the page.
+	const countsVersion = useDeferredValue(version)
+	// biome-ignore lint/correctness/useExhaustiveDependencies: countsVersion stands for the stats.
+	const counts = useMemo(
+		() => wordCounts(store, (id) => store.stats(id).words),
+		[store, countsVersion],
+	)
 
 	// Only a selection made while the caret was in the scene it names counts: it ends when the
 	// caret moves elsewhere.
