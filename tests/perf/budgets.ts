@@ -113,12 +113,15 @@ export const budgets = {
 
 /** Budgets within reach of the runner's speed. GitHub's arm64 runners come in machines about two
  * times apart (the same build measures open-project-to-stores at about 270 or 460 ms, tree-open at
- * about 36 or 95 ms), so in CI these are checked against the pull request's base build, timed in
- * turns on the same runner (tests/perf/compare.ts), rather than against the budget alone: the
- * measure name, and the file that measures it. Chromium only. */
+ * about 36 or 95 ms, export-longest-task at about 42 or 105 ms), so in CI these are checked against
+ * the pull request's base build, timed in turns on the same runner (tests/perf/compare.ts), rather
+ * than against the budget alone: the measure name, and the file that measures it. Chromium only.
+ * backup-export-longest-task is about two times apart as well (about 20 or 45 ms), but far enough
+ * under its budget on either machine to stay checked against it alone. */
 export const compared = {
 	'open-project-to-stores': 'open-project.perf.ts',
 	'tree-open': 'tree.perf.ts',
+	'export-longest-task': 'export.perf.ts',
 } as const
 
 /** A compared measure fails when its median is this much over the base build's. Identical builds
