@@ -52,7 +52,7 @@ Browser tests in both engines.
 ## Performance budgets
 
 - Contributes to "jump to any scene, at most 200 ms on a phone": the time from choosing a row to the `goTo` call is at most 16 ms on the fixture.
-- Opening the tree on the fixture (about 750 nodes) takes at most 100 ms at four times CPU slowdown in Chromium. Folders start collapsed except the one holding the caret. Rows are plain DOM; no virtual list unless this budget fails.
+- Opening the tree on the fixture (about 750 nodes) takes at most 100 ms at four times CPU slowdown in Chromium. Folders start collapsed except the one holding the caret. Rows are plain DOM. The budget failed with every row drawn, so a tree of more than 100 rows draws the rows in view and those that must stay (focused, current, edited, dragged), with `aria-setsize` and `aria-posinset` still counting all siblings.
 - A move updates the tree within 100 ms.
 
 ## Accessibility and mobile

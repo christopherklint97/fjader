@@ -35,6 +35,8 @@
 	overflow-y: auto;
 	overscroll-behavior: contain;
 	-webkit-overflow-scrolling: touch;
+	/* One height for every row: the rows a long tree leaves out are spacers of that many. */
+	--tree-row: 2rem;
 }
 
 .fj-tree__empty {
@@ -48,7 +50,7 @@
 	display: flex;
 	align-items: center;
 	gap: var(--space-1);
-	min-height: 2rem;
+	height: var(--tree-row);
 	padding-inline: calc(var(--space-1) + var(--level, 0) * 1rem) var(--space-1);
 	border-radius: var(--radius-1);
 	cursor: pointer;
@@ -59,8 +61,8 @@
 }
 
 @media (pointer: coarse), (max-width: 719.98px) {
-	.fj-tree__row {
-		min-height: var(--target-min);
+	.fj-tree__list {
+		--tree-row: var(--target-min);
 	}
 }
 

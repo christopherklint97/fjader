@@ -50,6 +50,7 @@ import {
 import { setSheetOpen } from './sidebar'
 import { TrashDialog, trashRoots } from './TrashDialog'
 import './tree.css'
+import { OVERSCAN, slices, VIRTUAL_FROM } from './window'
 
 const numbers = new Intl.NumberFormat()
 
@@ -143,6 +144,8 @@ export function TreePanel() {
 	const [announcement, setAnnouncement] = useState('')
 
 	const listRef = useRef<HTMLDivElement>(null)
+	// The first and last row in view of a long tree; null until the list has been measured.
+	const [range, setRange] = useState<readonly [number, number] | null>(null)
 	const menuRef = useRef<HTMLDivElement>(null)
 	const pendingFocus = useRef<NodeId | null>(null)
 	const scrollTarget = useRef<NodeId | null>(current)
@@ -193,6 +196,11 @@ export function TreePanel() {
 			for (const id of closed) next.delete(id)
 			setCollapsed(next)
 		}
+		const el = rowElement(current)
+		if (el) {
+			scrollTarget.current = null
+			ensureVisible(el)
+		}
 	}, [current])
 
 	const ensureVisible = (el: HTMLElement) => {
@@ -206,7 +214,17 @@ export function TreePanel() {
 	const rowElement = (id: NodeId) =>
 		listRef.current?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(id)}"]`) ?? null
 
+	const measure = () => {
+		const list = listRef.current
+		const height = list?.querySelector<HTMLElement>('[role="treeitem"]')?.offsetHeight
+		if (rows.length <= VIRTUAL_FROM || !list || !height || !list.clientHeight) return
+		const first = Math.floor(list.scrollTop / height) - OVERSCAN
+		const last = Math.ceil((list.scrollTop + list.clientHeight) / height) + OVERSCAN
+		setRange((old) => (old && old[0] === first && old[1] === last ? old : [first, last]))
+	}
+
 	useLayoutEffect(() => {
+		measure()
 		if (pendingFocus.current) {
 			const el = rowElement(pendingFocus.current)
 			if (el) {
@@ -510,6 +528,21 @@ export function TreePanel() {
 		rows.find((r) => r.node.id === current)?.node.id ??
 		rows[0]?.node.id
 
+	// What must stay in the DOM of a long tree, wherever the list is scrolled.
+	const pinned = [
+		tabbable,
+		current,
+		editing?.id,
+		dragId,
+		menu?.id,
+		pendingFocus.current,
+		scrollTarget.current,
+	].map((id) => (id ? rows.findIndex((r) => r.node.id === id) : -1))
+	// Before the list is measured: a screenful around the row the panel opens at.
+	const opensAt = Math.max(0, pinned[1] ?? 0)
+	const [first, last] = range ?? [opensAt - 2 * OVERSCAN, opensAt + 2 * OVERSCAN]
+	const drawn = slices(rows.length, first, last, pinned)
+
 	return (
 		<div className="fj-tree">
 			<div className="fj-tree__bar">
@@ -527,24 +560,37 @@ export function TreePanel() {
 					aria-label={t('tree.label')}
 					className="fj-tree__list"
 					onKeyDown={onKeyDown}
+					onScroll={measure}
 				>
-					{rows.map((row) => (
-						<RowView
-							key={row.node.id}
-							node={row.node}
-							level={row.level}
-							position={row.position}
-							size={row.size}
-							expanded={row.expanded}
-							words={counts.get(row.node.id) ?? 0}
-							selected={row.node.id === current}
-							tabbable={row.node.id === tabbable}
-							editing={editing?.id === row.node.id}
-							drop={drop?.id === row.node.id ? drop.zone : null}
-							dragging={dragId === row.node.id}
-							api={api}
-						/>
-					))}
+					{drawn.map((slice) => {
+						if ('gap' in slice) {
+							return (
+								<div
+									key={`gap-${slice.after}`}
+									role="presentation"
+									style={{ height: `calc(${slice.gap} * var(--tree-row))` }}
+								/>
+							)
+						}
+						const row = rows[slice.index] as FlatRow
+						return (
+							<RowView
+								key={row.node.id}
+								node={row.node}
+								level={row.level}
+								position={row.position}
+								size={row.size}
+								expanded={row.expanded}
+								words={counts.get(row.node.id) ?? 0}
+								selected={row.node.id === current}
+								tabbable={row.node.id === tabbable}
+								editing={editing?.id === row.node.id}
+								drop={drop?.id === row.node.id ? drop.zone : null}
+								dragging={dragId === row.node.id}
+								api={api}
+							/>
+						)
+					})}
 				</div>
 			) : (
 				<p className="fj-tree__empty">{t('tree.empty')}</p>

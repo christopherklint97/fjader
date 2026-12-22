@@ -38,27 +38,13 @@ test('tree: open, choose a row, move', async ({ page, context }) => {
 			if (!button) throw new Error('no Scenes button')
 			const start = performance.now()
 			button.click()
-			const afterClick = performance.now() - start
 			// Until the rows are in the DOM and laid out.
 			while (document.querySelectorAll('[role="treeitem"]').length === 0) {
 				if (performance.now() - start > 5000) throw new Error('the tree did not render')
 				await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 			}
-			const rowsAt = performance.now() - start
 			await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
-			const end = performance.now() - start
-			const w = window as unknown as { __diag?: unknown[] }
-			w.__diag = [
-				...(w.__diag ?? []),
-				{
-					afterClick: Math.round(afterClick),
-					rowsAt: Math.round(rowsAt),
-					end: Math.round(end),
-					rows: document.querySelectorAll('[role="treeitem"]').length,
-					nodes: document.querySelectorAll('*').length,
-				},
-			]
-			return end
+			return performance.now() - start
 		})
 	const closeSheet = async () => {
 		await app.getByRole('dialog', { name: 'Scenes' }).getByRole('button', { name: 'Close' }).click()
@@ -70,9 +56,6 @@ test('tree: open, choose a row, move', async ({ page, context }) => {
 		opens.push(await openSheet())
 		await closeSheet()
 	}
-	console.log(
-		`tree-open diagnostics: ${JSON.stringify(await app.evaluate(() => (window as unknown as { __diag?: unknown[] }).__diag))}`,
-	)
 	report('tree-open', median(opens), budgets.tree.open.phone)
 
 	// Choose a scene far away: the row to the goTo call, then the editor shows it.
@@ -83,6 +66,19 @@ test('tree: open, choose a row, move', async ({ page, context }) => {
 		await openSheet()
 		const delay = await app.evaluate(
 			async ({ chapterId, sceneId }) => {
+				// A long tree draws the rows in view: scroll to the chapter, as a writer would.
+				const list = document.querySelector('[role="tree"]') as HTMLElement
+				const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+				list.scrollTop = 0
+				await frame()
+				while (!document.querySelector(`[data-node-id="${chapterId}"]`)) {
+					if (list.scrollTop + list.clientHeight >= list.scrollHeight) {
+						throw new Error(`no row for ${chapterId}`)
+					}
+					list.scrollTop += list.clientHeight
+					await frame()
+					await frame()
+				}
 				const twist = document.querySelector(
 					`[data-node-id="${chapterId}"] .fj-tree__twist`,
 				) as HTMLElement
@@ -123,6 +119,9 @@ test('tree: open, choose a row, move', async ({ page, context }) => {
 	for (let i = 0; i < RUNS; i++) {
 		const time = await app.evaluate(async (n) => {
 			const id = `chapter-${3 + n}`
+			const list = document.querySelector('[role="tree"]') as HTMLElement
+			list.scrollTop = 0
+			await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
 			const row = document.querySelector(`[data-node-id="${id}"]`) as HTMLElement
 			row.focus()
 			const before = [...document.querySelectorAll('[role="treeitem"]')].map(
