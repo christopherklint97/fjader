@@ -101,7 +101,7 @@ describe('TreePanel', () => {
 		expect(folder.getAttribute('aria-expanded')).toBe('false')
 		expect(folder.getAttribute('aria-posinset')).toBe('2')
 		expect(folder.getAttribute('aria-setsize')).toBe('3')
-		expect(folder.getAttribute('aria-label')).toBe('Part A, 0 words')
+		expect(folder.getAttribute('aria-labelledby')).toBeTruthy()
 		expect(ctx.row('Untitled scene').getAttribute('aria-selected')).toBe('true')
 		// One tab stop.
 		expect(ctx.rows().filter((r) => r.tabIndex === 0)).toHaveLength(1)

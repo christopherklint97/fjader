@@ -572,7 +572,9 @@ const RowView = memo(function RowView(props: RowProps) {
 	const folder = node.kind === 'folder'
 	const title = titleOf(node)
 	const status = node.status === 'none' ? null : t(`status.${node.status}`)
-	const label = [title, status, wordsText(words)].filter(Boolean).join(', ')
+	const detail = [status, wordsText(words)].filter(Boolean).join(', ')
+	const titleId = `fj-tree-title-${node.id}`
+	const detailId = `fj-tree-detail-${node.id}`
 	const className = ['fj-tree__row', selected && 'is-current', props.dragging && 'is-dragging']
 		.filter(Boolean)
 		.join(' ')
@@ -590,7 +592,7 @@ const RowView = memo(function RowView(props: RowProps) {
 			aria-setsize={size}
 			aria-expanded={folder ? expanded : undefined}
 			aria-selected={selected}
-			aria-label={label}
+			aria-labelledby={`${titleId} ${detailId}`}
 			tabIndex={tabbable ? 0 : -1}
 			onClick={(event) => api.current.click(node.id, event)}
 			onDoubleClick={(event) => {
@@ -620,7 +622,9 @@ const RowView = memo(function RowView(props: RowProps) {
 					onCancel={() => api.current.cancel(node.id)}
 				/>
 			) : (
-				<span className="fj-tree__title">{title}</span>
+				<span className="fj-tree__title" id={titleId}>
+					{title}
+				</span>
 			)}
 			{status ? (
 				<span
@@ -632,6 +636,9 @@ const RowView = memo(function RowView(props: RowProps) {
 			) : null}
 			<span className="fj-tree__words" aria-hidden="true">
 				{numbers.format(words)}
+			</span>
+			<span id={detailId} hidden>
+				{detail}
 			</span>
 			<button
 				type="button"
