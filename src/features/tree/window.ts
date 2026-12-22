@@ -5,7 +5,7 @@
 /** Trees up to this many rows are drawn whole. */
 export const VIRTUAL_FROM = 100
 /** Rows drawn beyond each end of what the list shows. */
-export const OVERSCAN = 10
+export const OVERSCAN = 5
 
 /** A row to draw, by index, or a gap standing for `rows` rows that are not drawn. */
 export type Slice = { index: number } | { gap: number; after: number }
